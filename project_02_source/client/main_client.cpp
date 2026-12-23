@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <string>
 
+// Điểm khởi chạy SecNote client: đọc SECNOTE_SERVER_URL, tạo RemoteNoteService và mở giao diện CLI.
 int main() {
     const char* env_url = std::getenv("SECNOTE_SERVER_URL");
     const std::string server_url =

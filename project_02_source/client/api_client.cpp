@@ -11,10 +11,12 @@ namespace {
 
 std::once_flag g_curl_init_flag;
 
+// Khởi tạo libcurl toàn cục đúng một lần theo cơ chế thread-safe.
 void ensureCurlInitialized() {
     std::call_once(g_curl_init_flag, []() { curl_global_init(CURL_GLOBAL_DEFAULT); });
 }
 
+// Callback của libcurl nối dần dữ liệu response body nhận được vào std::string.
 std::size_t writeCallback(char* ptr, std::size_t size, std::size_t nmemb, void* userdata) {
     auto* body = static_cast<std::string*>(userdata);
     const std::size_t total = size * nmemb;

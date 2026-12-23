@@ -1,5 +1,8 @@
 #include "server/server_db.h"
 
+#include "common/crypto_utils.h"
+
+#include <cstring>
 #include <stdexcept>
 #include <string>
 
@@ -45,6 +48,11 @@ void ServerDb::initializeSchema() {
     std::lock_guard<std::mutex> lock(mutex_);
 
     exec(R"SQL(
+        CREATE TABLE IF NOT EXISTS user_kdf_salts (
+            username TEXT PRIMARY KEY,
+            kdf_salt BLOB NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS notes (
             note_id         TEXT PRIMARY KEY,
             owner_username  TEXT NOT NULL,
@@ -100,6 +108,60 @@ void ServerDb::initializeSchema() {
         CREATE INDEX IF NOT EXISTS idx_share_links_owner
             ON share_links(owner_username, created_at DESC);
     )SQL");
+}
+
+std::vector<std::uint8_t> ServerDb::getOrCreateKdfSalt(const std::string& username) {
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    const auto new_salt = crypto::randomBytes(crypto::kKdfSaltBytes);
+
+    sqlite3_stmt* insert_stmt = nullptr;
+    if (sqlite3_prepare_v2(
+            db_,
+            "INSERT OR IGNORE INTO user_kdf_salts (username, kdf_salt) VALUES (?, ?);",
+            -1,
+            &insert_stmt,
+            nullptr) != SQLITE_OK) {
+        throw std::runtime_error("Failed to prepare insert user_kdf_salts: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+    sqlite3_bind_text(insert_stmt, 1, username.c_str(), static_cast<int>(username.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_blob(insert_stmt, 2, new_salt.data(), static_cast<int>(new_salt.size()),
+                      SQLITE_TRANSIENT);
+    const int insert_rc = sqlite3_step(insert_stmt);
+    sqlite3_finalize(insert_stmt);
+    if (insert_rc != SQLITE_DONE) {
+        throw std::runtime_error("Failed to insert user_kdf_salts: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+
+    sqlite3_stmt* select_stmt = nullptr;
+    if (sqlite3_prepare_v2(db_,
+                           "SELECT kdf_salt FROM user_kdf_salts WHERE username = ?;",
+                           -1,
+                           &select_stmt,
+                           nullptr) != SQLITE_OK) {
+        throw std::runtime_error("Failed to prepare select user_kdf_salts: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+    sqlite3_bind_text(select_stmt, 1, username.c_str(), static_cast<int>(username.size()),
+                      SQLITE_TRANSIENT);
+
+    std::vector<std::uint8_t> salt;
+    if (sqlite3_step(select_stmt) == SQLITE_ROW) {
+        const auto* ptr = static_cast<const std::uint8_t*>(sqlite3_column_blob(select_stmt, 0));
+        const int len = sqlite3_column_bytes(select_stmt, 0);
+        if (ptr != nullptr && len > 0) {
+            salt.assign(ptr, ptr + len);
+        }
+    }
+    sqlite3_finalize(select_stmt);
+
+    if (salt.size() != crypto::kKdfSaltBytes) {
+        throw std::runtime_error("Stored KDF salt is missing or invalid length");
+    }
+    return salt;
 }
 
 }  // namespace secnote::server

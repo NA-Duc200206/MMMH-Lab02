@@ -1,10 +1,67 @@
 #include "server/routes.h"
 
+#include "common/crypto_utils.h"
+
 #include <nlohmann/json.hpp>
 
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace secnote::server {
+namespace {
+
+// Trích xuất và giải mã trường chuỗi Base64 từ JSON; kiểm tra rỗng và độ dài mong đợi nếu `expected_size > 0`.
+std::optional<std::vector<std::uint8_t>> parseB64Field(const nlohmann::json& body,
+                                                       const char* field,
+                                                       std::size_t expected_size = 0,
+                                                       bool allow_empty = false) {
+    if (!body.contains(field) || !body.at(field).is_string()) {
+        return std::nullopt;
+    }
+    const std::string encoded = body.at(field).get<std::string>();
+    if (!allow_empty && encoded.empty()) {
+        return std::nullopt;
+    }
+    auto decoded = crypto::fromBase64(encoded);
+    if (!decoded.has_value()) {
+        return std::nullopt;
+    }
+    if (expected_size > 0 && decoded->size() != expected_size) {
+        return std::nullopt;
+    }
+    return decoded;
+}
+
+// Chuyển enum ShareStatus sang chuỗi hoa lưu/trả qua JSON API.
+std::string shareStatusToString(ShareStatus st) {
+    switch (st) {
+        case ShareStatus::Active: return "ACTIVE";
+        case ShareStatus::Expired: return "EXPIRED";
+        case ShareStatus::Exhausted: return "EXHAUSTED";
+        case ShareStatus::Revoked: return "REVOKED";
+    }
+    return "ACTIVE";
+}
+
+// Ánh xạ lỗi nghiệp vụ ShareError sang mã trạng thái HTTP (400/401/403/404/410/500) tương ứng.
+http::HttpResponse mapShareError(ShareError err, const std::string& message) {
+    switch (err) {
+        case ShareError::InvalidInput: return http::HttpResponse::error(400, "INVALID_INPUT", message);
+        case ShareError::Unauthorized: return http::HttpResponse::error(401, "UNAUTHORIZED", message);
+        case ShareError::Forbidden: return http::HttpResponse::error(403, "FORBIDDEN", message);
+        case ShareError::NotFound: return http::HttpResponse::error(404, "NOT_FOUND", message);
+        case ShareError::GoneExpired: return http::HttpResponse::error(410, "EXPIRED", message);
+        case ShareError::GoneExhausted: return http::HttpResponse::error(410, "EXHAUSTED", message);
+        case ShareError::GoneRevoked: return http::HttpResponse::error(410, "REVOKED", message);
+        case ShareError::None:
+        case ShareError::InternalError:
+            return http::HttpResponse::error(500, "INTERNAL_ERROR", message);
+    }
+    return http::HttpResponse::error(500, "INTERNAL_ERROR", message);
+}
+
+}  // namespace
 
 std::optional<Session> verifyBearer(const http::HttpRequest& req,
                                     AuthService& auth,
@@ -19,9 +76,8 @@ void registerRoutes(http::HttpRouter& router,
                     AuthService& auth,
                     std::mutex& auth_mu,
                     ServerDb& db,
+                    NoteStore& note_store,
                     ShareService& share_service) {
-    (void)db;
-    (void)share_service;
 
     // Health check
     router.get("/api/v1/health", [](const http::HttpRequest&) {
@@ -29,6 +85,7 @@ void registerRoutes(http::HttpRouter& router,
     });
 
     // Part 1 - Auth (nối thật vào AuthService của nhóm)
+    // Đăng ký tài khoản mới qua AuthService (201 thành công, 409 trùng tên, 400 đầu vào sai).
     router.post("/api/v1/auth/register", [&auth, &auth_mu](const http::HttpRequest& req) {
         nlohmann::json body;
         try {
@@ -54,7 +111,8 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::json(201, nlohmann::json{{"ok", true}, {"message", res.message}});
     });
 
-    router.post("/api/v1/auth/login", [&auth, &auth_mu](const http::HttpRequest& req) {
+    // Đăng nhập xác thực tài khoản, trả JWT token kèm `kdf_salt_b64` để client dẫn xuất Master Key.
+    router.post("/api/v1/auth/login", [&auth, &auth_mu, &db](const http::HttpRequest& req) {
         nlohmann::json body;
         try {
             body = nlohmann::json::parse(req.body);
@@ -66,19 +124,24 @@ void registerRoutes(http::HttpRouter& router,
             return http::HttpResponse::error(400, "INVALID_INPUT", "Thiếu username hoặc password.");
         }
 
+        const std::string username = body.at("username").get<std::string>();
         AuthResult res;
         {
             std::lock_guard<std::mutex> lock(auth_mu);
-            res = auth.login(body.at("username").get<std::string>(),
-                             body.at("password").get<std::string>());
+            res = auth.login(username, body.at("password").get<std::string>());
         }
         if (!res.ok) {
             return http::HttpResponse::error(401, "LOGIN_FAILED", res.message);
         }
-        return http::HttpResponse::json(
-            200, nlohmann::json{{"ok", true}, {"token", res.token}, {"message", res.message}});
+        const auto salt = db.getOrCreateKdfSalt(username);
+        return http::HttpResponse::json(200,
+                                        nlohmann::json{{"ok", true},
+                                                       {"token", res.token},
+                                                       {"kdf_salt_b64", crypto::toBase64(salt)},
+                                                       {"message", res.message}});
     });
 
+    // Đăng xuất và thu hồi JWT token hiện tại thông qua Bearer header.
     router.post("/api/v1/auth/logout", [&auth, &auth_mu](const http::HttpRequest& req) {
         const auto token = req.getBearerToken();
         if (!token.has_value()) {
@@ -95,19 +158,131 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::json(200, nlohmann::json{{"ok", true}, {"message", res.message}});
     });
 
-    // Part 2 - Notes (TODO)
-    router.post("/api/v1/notes", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 2 - upload note");
+    // Part 2 - Encrypted Notes (Zero-Knowledge server storage)
+    // Tải lên ghi chú đã mã hóa ở client (ciphertext, metadata mã hóa và wrapped_key).
+    router.post("/api/v1/notes", [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
+        const auto session = verifyBearer(req, auth, auth_mu);
+        if (!session.has_value()) {
+            return http::HttpResponse::error(401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+        }
+
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const nlohmann::json::exception&) {
+            return http::HttpResponse::error(400, "INVALID_JSON", "JSON không hợp lệ.");
+        }
+
+        const auto encrypted_meta = parseB64Field(body, "encrypted_meta_b64");
+        const auto ciphertext = parseB64Field(body, "ciphertext_b64", 0, true);
+        const auto iv = parseB64Field(body, "iv_b64", crypto::kGcmIvBytes);
+        const auto auth_tag = parseB64Field(body, "auth_tag_b64", crypto::kGcmTagBytes);
+        const auto wrapped_key = parseB64Field(body, "wrapped_key_b64", crypto::kAes256KeyBytes);
+        const auto key_wrap_iv = parseB64Field(body, "key_wrap_iv_b64", crypto::kGcmIvBytes);
+        const auto key_wrap_tag = parseB64Field(body, "key_wrap_tag_b64", crypto::kGcmTagBytes);
+
+        if (!encrypted_meta || !ciphertext || !iv || !auth_tag || !wrapped_key || !key_wrap_iv ||
+            !key_wrap_tag) {
+            return http::HttpResponse::error(
+                400, "INVALID_INPUT", "Thiếu hoặc sai định dạng/độ dài trường dữ liệu mã hóa.");
+        }
+
+        CreateNoteInput input;
+        input.encrypted_meta = *encrypted_meta;
+        input.ciphertext = *ciphertext;
+        input.iv = *iv;
+        input.auth_tag = *auth_tag;
+        input.wrapped_key = *wrapped_key;
+        input.key_wrap_iv = *key_wrap_iv;
+        input.key_wrap_tag = *key_wrap_tag;
+
+        try {
+            const std::string note_id = note_store.createNote(session->username, input);
+            return http::HttpResponse::json(
+                201,
+                nlohmann::json{{"ok", true}, {"note_id", note_id}, {"message", "Đã lưu ghi chú."}});
+        } catch (const std::exception& e) {
+            return http::HttpResponse::error(500, "STORAGE_ERROR", e.what());
+        }
     });
-    router.get("/api/v1/notes", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 2 - list notes");
+
+    // Liệt kê metadata các ghi chú thuộc người dùng đang đăng nhập (kèm trạng thái đang chia sẻ).
+    router.get("/api/v1/notes", [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
+        const auto session = verifyBearer(req, auth, auth_mu);
+        if (!session.has_value()) {
+            return http::HttpResponse::error(401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+        }
+
+        const auto notes = note_store.listNotesByOwner(session->username);
+        nlohmann::json items = nlohmann::json::array();
+        for (const auto& n : notes) {
+            items.push_back(nlohmann::json{
+                {"note_id", n.note_id},
+                {"encrypted_meta_b64", crypto::toBase64(n.encrypted_meta)},
+                {"wrapped_key_b64", crypto::toBase64(n.wrapped_key)},
+                {"key_wrap_iv_b64", crypto::toBase64(n.key_wrap_iv)},
+                {"key_wrap_tag_b64", crypto::toBase64(n.key_wrap_tag)},
+                {"size_bytes", n.size_bytes},
+                {"created_at", n.created_at},
+                {"updated_at", n.updated_at},
+                {"has_active_share", n.has_active_share},
+            });
+        }
+        return http::HttpResponse::json(200, nlohmann::json{{"ok", true}, {"notes", items}});
     });
-    router.get("/api/v1/notes/:note_id", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 2 - get note");
-    });
-    router.del("/api/v1/notes/:note_id", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 2 - delete note");
-    });
+
+    // Lấy toàn bộ dữ liệu mã hóa và wrapped_key của một ghi chú theo `note_id` (chỉ chủ sở hữu).
+    router.get("/api/v1/notes/:note_id",
+               [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
+                   const auto session = verifyBearer(req, auth, auth_mu);
+                   if (!session.has_value()) {
+                       return http::HttpResponse::error(
+                           401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+                   }
+                   const auto it = req.path_params.find("note_id");
+                   if (it == req.path_params.end() || !NoteStore::isValidNoteId(it->second)) {
+                       return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
+                   }
+                   const auto note = note_store.getNoteForOwner(session->username, it->second);
+                   if (!note.has_value()) {
+                       return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
+                   }
+                   return http::HttpResponse::json(
+                       200,
+                       nlohmann::json{
+                           {"ok", true},
+                           {"note_id", note->note_id},
+                           {"encrypted_meta_b64", crypto::toBase64(note->encrypted_meta)},
+                           {"ciphertext_b64", crypto::toBase64(note->ciphertext)},
+                           {"iv_b64", crypto::toBase64(note->iv)},
+                           {"auth_tag_b64", crypto::toBase64(note->auth_tag)},
+                           {"wrapped_key_b64", crypto::toBase64(note->wrapped_key)},
+                           {"key_wrap_iv_b64", crypto::toBase64(note->key_wrap_iv)},
+                           {"key_wrap_tag_b64", crypto::toBase64(note->key_wrap_tag)},
+                           {"size_bytes", note->size_bytes},
+                           {"created_at", note->created_at},
+                           {"updated_at", note->updated_at},
+                       });
+               });
+
+    // Xóa ghi chú của chủ sở hữu khỏi DB (cascade sang share_links) và file ciphertext trên đĩa.
+    router.del("/api/v1/notes/:note_id",
+               [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
+                   const auto session = verifyBearer(req, auth, auth_mu);
+                   if (!session.has_value()) {
+                       return http::HttpResponse::error(
+                           401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+                   }
+                   const auto it = req.path_params.find("note_id");
+                   if (it == req.path_params.end() || !NoteStore::isValidNoteId(it->second)) {
+                       return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
+                   }
+                   if (!note_store.deleteNote(session->username, it->second)) {
+                       return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
+                   }
+                   return http::HttpResponse::json(
+                       200, nlohmann::json{{"ok", true}, {"message", "Đã xóa ghi chú."}});
+               });
 
     // Part 3 - E2EE (TODO)
     router.put("/api/v1/e2ee/public-key", [](const http::HttpRequest&) {
@@ -126,19 +301,165 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 3 - revoke e2ee share");
     });
 
-    // Part 4 - Time-sensitive Share URLs (TODO)
-    router.post("/api/v1/shares", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 4 - create share link");
+    // Part 4 - Time-sensitive Zero-Knowledge Share URLs
+    // Tạo liên kết chia sẻ tạm thời mới (TTL, max_views, require_auth) và trả `share_url_base` chưa gồm #k=.
+    router.post("/api/v1/shares", [&auth, &auth_mu, &share_service](const http::HttpRequest& req) {
+        const auto session = verifyBearer(req, auth, auth_mu);
+        if (!session.has_value()) {
+            return http::HttpResponse::error(401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+        }
+
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const nlohmann::json::exception&) {
+            return http::HttpResponse::error(400, "INVALID_JSON", "JSON không hợp lệ.");
+        }
+        if (!body.contains("note_id") || !body.at("note_id").is_string() ||
+            !body.contains("ttl_seconds") || !body.at("ttl_seconds").is_number_integer()) {
+            return http::HttpResponse::error(400, "INVALID_INPUT",
+                                             "Thiếu note_id hoặc ttl_seconds.");
+        }
+
+        CreateShareInput input;
+        input.note_id = body.at("note_id").get<std::string>();
+        input.ttl_seconds = body.at("ttl_seconds").get<std::int64_t>();
+        if (body.contains("max_views")) {
+            if (!body.at("max_views").is_number_integer()) {
+                return http::HttpResponse::error(400, "INVALID_INPUT",
+                                                 "max_views phải là số nguyên.");
+            }
+            input.max_views = body.at("max_views").get<std::int64_t>();
+        }
+        if (body.contains("require_auth")) {
+            if (!body.at("require_auth").is_boolean()) {
+                return http::HttpResponse::error(400, "INVALID_INPUT",
+                                                 "require_auth phải là boolean.");
+            }
+            input.require_auth = body.at("require_auth").get<bool>();
+        }
+
+        const auto res = share_service.createShare(session->username, input);
+        if (!res.ok()) {
+            return mapShareError(res.error, res.message);
+        }
+        return http::HttpResponse::json(
+            201,
+            nlohmann::json{
+                {"ok", true},
+                {"share_id", res.value->share_id},
+                {"expires_at", res.value->expires_at},
+                {"max_views", res.value->max_views},
+                {"require_auth", res.value->require_auth},
+                {"share_url_base", res.value->share_url_base},
+            });
     });
-    router.get("/api/v1/shares", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 4 - list share links");
+
+    // Liệt kê toàn bộ liên kết chia sẻ do người dùng đang đăng nhập tạo.
+    router.get("/api/v1/shares", [&auth, &auth_mu, &share_service](const http::HttpRequest& req) {
+        const auto session = verifyBearer(req, auth, auth_mu);
+        if (!session.has_value()) {
+            return http::HttpResponse::error(401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+        }
+        const auto res = share_service.listShares(session->username);
+        if (!res.ok()) {
+            return mapShareError(res.error, res.message);
+        }
+        nlohmann::json items = nlohmann::json::array();
+        for (const auto& s : *res.value) {
+            items.push_back(nlohmann::json{
+                {"share_id", s.share_id},
+                {"note_id", s.note_id},
+                {"status", shareStatusToString(s.status)},
+                {"expires_at", s.expires_at},
+                {"max_views", s.max_views},
+                {"current_views", s.current_views},
+                {"require_auth", s.require_auth},
+                {"created_at", s.created_at},
+            });
+        }
+        return http::HttpResponse::json(200, nlohmann::json{{"ok", true}, {"shares", items}});
     });
-    router.get("/api/v1/shares/:share_id", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 4 - access share link");
-    });
-    router.del("/api/v1/shares/:share_id", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 4 - revoke share link");
-    });
+
+    // Truy cập liên kết chia sẻ: kiểm tra quyền/hạn/lượt xem nguyên tử và trả blob ciphertext (không có wrapped_key).
+    router.get("/api/v1/shares/:share_id",
+               [&auth, &auth_mu, &share_service](const http::HttpRequest& req) {
+                   const auto it = req.path_params.find("share_id");
+                   if (it == req.path_params.end()) {
+                       return http::HttpResponse::error(404, "NOT_FOUND",
+                                                        "Không tìm thấy liên kết chia sẻ.");
+                   }
+                   // Cho phép cả khách chưa đăng nhập lẫn người dùng có JWT hợp lệ.
+                   const auto session = verifyBearer(req, auth, auth_mu);
+                   const auto res = share_service.accessShare(it->second, session);
+                   if (!res.ok()) {
+                       return mapShareError(res.error, res.message);
+                   }
+                   nlohmann::json payload{
+                       {"ok", true},
+                       {"share_id", res.value->share_id},
+                       {"note_id", res.value->note_id},
+                       {"encrypted_meta_b64", crypto::toBase64(res.value->encrypted_meta)},
+                       {"ciphertext_b64", crypto::toBase64(res.value->ciphertext)},
+                       {"iv_b64", crypto::toBase64(res.value->iv)},
+                       {"auth_tag_b64", crypto::toBase64(res.value->auth_tag)},
+                   };
+                   if (res.value->remaining_views.has_value()) {
+                       payload["remaining_views"] = *res.value->remaining_views;
+                   } else {
+                       payload["remaining_views"] = nullptr;
+                   }
+                   return http::HttpResponse::json(200, payload);
+               });
+
+    // Thu hồi liên kết chia sẻ theo `share_id` hoặc tất cả liên kết ACTIVE theo `note_id` của chủ sở hữu.
+    router.del("/api/v1/shares/:share_id",
+               [&auth, &auth_mu, &share_service](const http::HttpRequest& req) {
+                   const auto session = verifyBearer(req, auth, auth_mu);
+                   if (!session.has_value()) {
+                       return http::HttpResponse::error(
+                           401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+                   }
+                   const auto it = req.path_params.find("share_id");
+                   if (it == req.path_params.end()) {
+                       return http::HttpResponse::error(404, "NOT_FOUND",
+                                                        "Không tìm thấy liên kết chia sẻ.");
+                   }
+                   const auto res = share_service.revokeShare(session->username, it->second);
+                   if (!res.ok()) {
+                       return mapShareError(res.error, res.message);
+                   }
+                   return http::HttpResponse::json(
+                       200, nlohmann::json{{"ok", true}, {"message", "Đã thu hồi liên kết chia sẻ."}});
+               });
+}
+
+// Chuyển enum ShareStatus sang chuỗi hoa lưu/trả qua JSON API.
+std::string shareStatusToString(ShareStatus st) {
+    switch (st) {
+        case ShareStatus::Active: return "ACTIVE";
+        case ShareStatus::Expired: return "EXPIRED";
+        case ShareStatus::Exhausted: return "EXHAUSTED";
+        case ShareStatus::Revoked: return "REVOKED";
+    }
+    return "ACTIVE";
+}
+
+// Ánh xạ lỗi nghiệp vụ ShareError sang mã trạng thái HTTP (400/401/403/404/410/500) tương ứng.
+http::HttpResponse mapShareError(ShareError err, const std::string& message) {
+    switch (err) {
+        case ShareError::InvalidInput: return http::HttpResponse::error(400, "INVALID_INPUT", message);
+        case ShareError::Unauthorized: return http::HttpResponse::error(401, "UNAUTHORIZED", message);
+        case ShareError::Forbidden: return http::HttpResponse::error(403, "FORBIDDEN", message);
+        case ShareError::NotFound: return http::HttpResponse::error(404, "NOT_FOUND", message);
+        case ShareError::GoneExpired: return http::HttpResponse::error(410, "EXPIRED", message);
+        case ShareError::GoneExhausted: return http::HttpResponse::error(410, "EXHAUSTED", message);
+        case ShareError::GoneRevoked: return http::HttpResponse::error(410, "REVOKED", message);
+        case ShareError::None:
+        case ShareError::InternalError:
+            return http::HttpResponse::error(500, "INTERNAL_ERROR", message);
+    }
+    return http::HttpResponse::error(500, "INTERNAL_ERROR", message);
 }
 
 }  // namespace secnote::server

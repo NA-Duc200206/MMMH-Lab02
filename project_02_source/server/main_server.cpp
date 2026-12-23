@@ -1,6 +1,7 @@
 #include "auth_service.h"
 #include "secret_file.h"
 #include "server/http_server.h"
+#include "server/note_store.h"
 #include "server/routes.h"
 #include "server/server_db.h"
 #include "server/share_service.h"
@@ -19,8 +20,10 @@ namespace {
 
 std::atomic<bool> g_shutdown_requested{false};
 
+// Đặt cờ yêu cầu tắt server an toàn khi nhận tín hiệu SIGINT hoặc SIGTERM.
 void handleSignal(int /*signum*/) { g_shutdown_requested.store(true); }
 
+// Đọc biến môi trường `name`; trả `fallback` nếu biến chưa đặt hoặc rỗng.
 std::string getEnvOrDefault(const char* name, const std::string& fallback) {
     const char* val = std::getenv(name);
     return (val != nullptr && *val != '\0') ? std::string(val) : fallback;
@@ -28,6 +31,7 @@ std::string getEnvOrDefault(const char* name, const std::string& fallback) {
 
 }  // namespace
 
+// Điểm khởi chạy SecNote server: nạp khóa/DB, khởi tạo Auth/NoteStore/ShareService, đăng ký routes và chạy HTTP server.
 int main() {
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);
@@ -52,11 +56,13 @@ int main() {
 
         secnote::server::ServerDb server_db(db_path);
         server_db.initializeSchema();
+        secnote::server::NoteStore note_store(server_db, storage_dir);
         const std::string base_url = "http://" + host + ":" + std::to_string(port);
-        secnote::server::ShareService share_service(server_db, base_url);
+        secnote::server::ShareService share_service(server_db, note_store, base_url);
 
         secnote::http::HttpRouter router;
-        secnote::server::registerRoutes(router, auth_service, auth_mu, server_db, share_service);
+        secnote::server::registerRoutes(
+            router, auth_service, auth_mu, server_db, note_store, share_service);
 
         secnote::http::HttpServer server(host, port, router);
         if (!server.start()) {
