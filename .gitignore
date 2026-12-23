@@ -1,22 +1,15 @@
-# Build directories
-build/
+.vscode
+.clangd
+build
+build-test
 cmake-build-*/
-
-# Runtime databases and encrypted storage
+secrets
+data
+storage
 *.db
 *.db-wal
 *.db-shm
-storage/
-data/
-
-# Secrets / local config
 .env
-
-# Submission archives
 *.zip
-
-# LaTeX build artifacts
-report/build/
-
-# Personal local plans
+project_02_report/build/
 docs/plan/part4-access-control-plan.md
