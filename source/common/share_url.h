@@ -13,24 +13,22 @@ struct ShareUrlParts {
     std::uint16_t port = 0;
     std::string share_id;
     std::int64_t expires_at = 0;
-    std::string sig;
-    std::optional<std::string> share_key_b64url;
+    std::optional<std::string> key_b64url;
 };
 
-// Ghép phần URL công khai: <base_url>/api/v1/shares/<share_id>?exp=<expires_at>&sig=<sig>
+// TODO: Part 4 - Ghép URL công khai: <base_url>/api/v1/shares/<share_id>?exp=<expires_at>
 std::string buildShareUrlBase(std::string_view base_url,
                               std::string_view share_id,
-                              std::int64_t expires_at,
-                              std::string_view sig);
+                              std::int64_t expires_at);
 
-// Gắn URL fragment Zero-Knowledge ở phía client: #k=<share_key_b64url>
+// TODO: Part 4 - Gắn URL fragment Zero-Knowledge ở client: #k=<key_b64url>
 std::string appendKeyFragment(std::string_view share_url_base,
-                              std::string_view share_key_b64url);
+                              std::string_view key_b64url);
 
-// Cắt bỏ toàn bộ phần từ dấu '#' đầu tiên để khóa không bao giờ bị gửi lên server.
+// TODO: Part 4 - Cắt bỏ toàn bộ phần từ dấu '#' để khóa không bao giờ gửi lên server.
 std::string stripFragment(std::string_view full_url);
 
-// Kiểm tra định dạng và tách URL tạm thời thành các thành phần; trả nullopt nếu sai chuẩn.
+// TODO: Part 4 - Kiểm tra định dạng và tách URL tạm thời; trả nullopt nếu sai chuẩn.
 std::optional<ShareUrlParts> parseShareUrl(std::string_view full_url);
 
 }  // namespace secnote::common

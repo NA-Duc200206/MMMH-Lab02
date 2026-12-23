@@ -1,28 +1,38 @@
 #include "server/auth/auth_service.h"
 
+#include "common/crypto_aes_gcm.h"
+
+#include <utility>
+
 namespace secnote::server {
 
-AuthService::AuthService(Database& db) : db_(db) {}
+AuthService::AuthService(Database& db, JwtManager& jwt, std::string pepper)
+    : db_(db), jwt_(jwt), pepper_(std::move(pepper)) {}
+
+AuthService::~AuthService() {
+    if (!pepper_.empty()) {
+        common::secureZero(pepper_.data(), pepper_.size());
+        pepper_.clear();
+    }
+}
 
 std::optional<AuthContext> AuthService::verify(const HttpRequest& /*request*/) const {
-    // TODO: Part 1 - verify Bearer JWT signature, expiry, and denylist.
+    // TODO: Part 1 - read request.getBearerToken() and verify via jwt_.verifyToken().
     (void)db_;
+    (void)jwt_;
     return std::nullopt;
 }
 
-bool AuthService::registerUser(const std::string& /*username*/, const std::string& /*password*/) {
-    // TODO: Part 1 - hash password with Argon2id + random salt + server pepper.
-    return false;
+RegisterResult AuthService::registerUser(const std::string& /*username*/,
+                                         const std::string& /*password*/) {
+    // TODO: Part 1 - validate input, check duplicate username, hash with Argon2id+pepper, insert into `users`.
+    return RegisterResult{false, "TODO: Part 1 - registerUser not implemented yet", {}, {}};
 }
 
-std::optional<std::string> AuthService::login(const std::string& /*username*/,
-                                              const std::string& /*password*/) {
-    // TODO: Part 1 - verify password and issue signed JWT.
-    return std::nullopt;
-}
-
-void AuthService::logout(const std::string& /*token*/) {
-    // TODO: Part 1 - revoke token jti if denylist is enabled.
+LoginResult AuthService::login(const std::string& /*username*/,
+                               const std::string& /*password*/) {
+    // TODO: Part 1 - query `users`, verify Argon2id+pepper hash, issue JWT via jwt_.issueToken().
+    return LoginResult{false, "TODO: Part 1 - login not implemented yet", {}, {}, {}};
 }
 
 }  // namespace secnote::server

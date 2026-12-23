@@ -1,63 +1,52 @@
 #pragma once
 
-#include "common/clock.h"
-#include "server/access_control/share_crypto.h"
+#include "common/config.h"
 #include "server/access_control/share_policy.h"
-#include "server/access_control/share_repository.h"
 #include "server/auth/auth_types.h"
-#include "server/notes/note_types.h"
+#include "server/db/database.h"
+#include "server/notes/note_service.h"
 
 #include <cstddef>
-#include <filesystem>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace secnote::server {
 
-// TODO: Part 4 - Phase 3: implement create/list/meta/access/revoke/purgeExpired & lazy cleanup.
+// TODO: Part 4 - Gộp CRUD SQLite `share_links`, sinh share_id 128-bit CSPRNG,
+// atomic UPDATE chống race condition max_views và lazy cleanup khi hết hạn.
 class ShareService {
 public:
-    ShareService(ShareRepository& repository,
-                 const ShareCrypto& crypto,
-                 INoteOwnershipChecker& note_checker,
-                 const common::IClock& clock,
-                 std::filesystem::path storage_dir,
-                 std::string base_url);
+    ShareService(Database& db, NoteService& note_service, std::string base_url);
 
-    // Validate chính sách, kiểm tra quyền sở hữu note, ký HMAC, lưu blob ciphertext và ghi DB.
-    ShareResult<CreateShareOutput> createShare(const std::string& owner_id,
-                                               const CreateShareInput& input);
-
-    // Trả danh sách các liên kết chia sẻ của owner_id (không kèm dữ liệu nhạy cảm).
-    ShareResult<std::vector<ShareListItem>> listShares(
+    // Validate TTL/max_views, kiểm tra owner_id sở hữu note_id, sinh share_id 128-bit, lưu DB.
+    ShareResult<CreateShareOutput> createShare(
         const std::string& owner_id,
-        std::optional<ShareStatus> status_filter = std::nullopt,
-        std::optional<std::string> note_id_filter = std::nullopt) const;
+        const CreateShareInput& input,
+        std::int64_t now_unix = common::currentUnixSeconds());
 
-    // Trả metadata tối thiểu (mode, require_auth, active, expires_at) mà KHÔNG tăng current_views.
-    ShareResult<ShareMetaOutput> getShareMeta(const std::string& share_id,
-                                              std::int64_t exp_param,
-                                              const std::string& sig_param) const;
+    // Liệt kê các liên kết chia sẻ do owner_id tạo.
+    ShareResult<std::vector<ShareListItem>> listShares(const std::string& owner_id) const;
 
-    // Xác thực chữ ký + quyền truy cập, trừ lượt nguyên tử, đọc blob hoặc lazy cleanup (410 Gone).
-    ShareResult<AccessShareOutput> accessShare(const std::string& share_id,
-                                               std::int64_t exp_param,
-                                               const std::string& sig_param,
-                                               const std::optional<AuthContext>& auth_ctx);
+    // Kiểm tra require_auth, atomic UPDATE hạn/lượt xem, đọc blob ghi chú hoặc đánh dấu hết hạn (410).
+    ShareResult<AccessShareOutput> accessShare(
+        const std::string& share_id,
+        const std::optional<AuthContext>& auth_ctx,
+        std::int64_t now_unix = common::currentUnixSeconds());
 
-    // Chủ sở hữu thu hồi liên kết, xóa ngay file share_ciphertext và đánh dấu PURGED.
-    ShareResult<bool> revokeShare(const std::string& owner_id, const std::string& share_id);
+    // Chủ sở hữu thu hồi liên kết (chuyển trạng thái sang REVOKED).
+    ShareResult<bool> revokeShare(
+        const std::string& owner_id,
+        const std::string& share_id,
+        std::int64_t now_unix = common::currentUnixSeconds());
 
-    // Quét và xóa toàn bộ file chia sẻ hết hạn/hết lượt/thu hồi (và note gốc nếu auto_delete_note=1).
-    std::size_t purgeExpired();
+    // Dọn các bản ghi share_links đã hết hạn / hết lượt / thu hồi; trả số bản ghi đã xử lý.
+    std::size_t cleanupExpired(std::int64_t now_unix = common::currentUnixSeconds());
 
 private:
-    ShareRepository& repository_;
-    const ShareCrypto& crypto_;
-    INoteOwnershipChecker& note_checker_;
-    const common::IClock& clock_;
-    std::filesystem::path storage_dir_;
+    Database& db_;
+    NoteService& note_service_;
     std::string base_url_;
 };
 

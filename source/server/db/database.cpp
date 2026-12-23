@@ -83,28 +83,18 @@ void Database::initializeSchema() {
         );
 
         CREATE TABLE IF NOT EXISTS share_links (
-            share_id              TEXT PRIMARY KEY,
-            note_id               TEXT NOT NULL REFERENCES notes(note_id) ON DELETE CASCADE,
-            owner_id              TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
-            share_mode            TEXT NOT NULL CHECK (share_mode IN ('link_key', 'e2ee_dh')),
-            share_ciphertext_path TEXT,
-            iv                    BLOB,
-            auth_tag              BLOB,
-            aad                   BLOB,
-            expires_at            INTEGER NOT NULL,
-            max_views             INTEGER NOT NULL DEFAULT 0 CHECK (max_views >= 0),
-            current_views         INTEGER NOT NULL DEFAULT 0 CHECK (current_views >= 0),
-            require_auth          INTEGER NOT NULL DEFAULT 0 CHECK (require_auth IN (0, 1)),
-            allowed_user_id       TEXT REFERENCES users(user_id) ON DELETE SET NULL,
-            auto_delete_note      INTEGER NOT NULL DEFAULT 0 CHECK (auto_delete_note IN (0, 1)),
-            hmac_sig              TEXT NOT NULL,
-            status                TEXT NOT NULL DEFAULT 'ACTIVE'
-                                  CHECK (status IN ('ACTIVE', 'EXPIRED', 'EXHAUSTED', 'REVOKED', 'PURGED')),
-            e2ee_wrapped_key      BLOB,
-            e2ee_ephemeral_pub    BLOB,
-            created_at            INTEGER NOT NULL,
-            revoked_at            INTEGER,
-            last_accessed_at      INTEGER
+            share_id         TEXT PRIMARY KEY,
+            note_id          TEXT NOT NULL REFERENCES notes(note_id) ON DELETE CASCADE,
+            owner_id         TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            expires_at       INTEGER NOT NULL,
+            max_views        INTEGER NOT NULL DEFAULT 0 CHECK (max_views >= 0),
+            current_views    INTEGER NOT NULL DEFAULT 0 CHECK (current_views >= 0),
+            require_auth     INTEGER NOT NULL DEFAULT 0 CHECK (require_auth IN (0, 1)),
+            status           TEXT NOT NULL DEFAULT 'ACTIVE'
+                             CHECK (status IN ('ACTIVE', 'EXPIRED', 'EXHAUSTED', 'REVOKED')),
+            created_at       INTEGER NOT NULL,
+            revoked_at       INTEGER,
+            last_accessed_at INTEGER
         );
 
         CREATE INDEX IF NOT EXISTS idx_share_links_status_exp

@@ -121,26 +121,26 @@ MMMH-Lab02/
 │   ├── CMakeLists.txt
 │   ├── common/                    # Module dùng chung giữa client & server
 │   │   ├── config.h
-│   │   ├── base64url.{hpp,cpp}
-│   │   ├── crypto_aes_gcm.{hpp,cpp}
-│   │   ├── crypto_dh.{hpp,cpp}
-│   │   └── share_url.{hpp,cpp}    # (Phần 4) Parser/Builder URL tạm thời
+│   │   ├── base64url.{h,cpp}
+│   │   ├── crypto_aes_gcm.{h,cpp}
+│   │   ├── crypto_dh.{h,cpp}
+│   │   └── share_url.{h,cpp}      # (Phần 4) Parser/Builder URL tạm thời
 │   ├── server/
 │   │   ├── main_server.cpp
-│   │   ├── db/                    # Kết nối SQLite & schema migrations
-│   │   ├── auth/                  # (Phần 1) Password hash, JWT, middleware
-│   │   ├── notes/                 # (Phần 2) Quản lý blob mã hóa của user
-│   │   ├── e2ee/                  # (Phần 3) Key bundle & session share relay
-│   │   ├── access_control/        # (Phần 4) ShareCrypto, Repo, Service, Sweeper
+│   │   ├── db/                    # Kết nối SQLite & schema
+│   │   ├── auth/                  # (Phần 1) AuthService & JwtManager
+│   │   ├── notes/                 # (Phần 2) NoteService
+│   │   ├── e2ee/                  # (Phần 3) E2eeService
+│   │   ├── access_control/        # (Phần 4) SharePolicy & ShareService
 │   │   └── routes/                # Gắn REST endpoints cho 4 phần
 │   └── client/
 │       ├── main_client.cpp
-│       ├── api_client.{hpp,cpp}
-│       ├── auth_client.{h,cpp}    # (Phần 1) Đăng ký, đăng nhập, logout, lưu phiên
-│       ├── cli_controller.{hpp,cpp}
-│       ├── note_client.{hpp,cpp}
-│       ├── e2ee_client.{hpp,cpp}
-│       └── share_client.{hpp,cpp} # (Phần 4) Tạo & mở URL chia sẻ tạm thời
+│       ├── api_client.{h,cpp}
+│       ├── auth_client.{h,cpp}    # (Phần 1) Đăng ký, đăng nhập, lưu phiên
+│       ├── cli_controller.{h,cpp}
+│       ├── note_client.{h,cpp}
+│       ├── e2ee_client.{h,cpp}
+│       └── share_client.{h,cpp}   # (Phần 4) Tạo & mở URL chia sẻ tạm thời
 ├── test/
 │   ├── CMakeLists.txt
 │   ├── unit/                      # test_auth, test_aes, test_e2ee, test_share_url...
@@ -171,10 +171,10 @@ Trước deadline, viết script (hoặc quy trình thủ công có kiểm chứ
 
 | Phần             | Nội dung chính                                       | Yêu cầu kỹ thuật bắt buộc                                                                                                                                                                                                                                                                          | Đầu ra chính                                                                                                                                       |
 | :---------------- | :----------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Phần 1** | Xác thực người dùng & Quản lý phiên            | Đăng ký, đăng nhập; Argon2id + random salt + server pepper; JWT (`sub`, `iat`, `exp`, `jti`), chữ ký HS256 hoặc EdDSA; kiểm tra hết hạn & chữ ký constant-time.                                                                                                                    | Module `server/auth/`, Auth Middleware `verify(req) -> AuthContext`, bộ test xác thực (cả case lỗi).                                         |
+| **Phần 1** | Xác thực người dùng & Quản lý phiên            | Đăng ký, đăng nhập; Argon2id + random salt + server pepper; JWT (`sub`, `username`, `iat`, `exp`), chữ ký HS256; kiểm tra hết hạn & chữ ký constant-time.                                                                                                                                      | Module `server/auth/`, Auth Middleware `verify(req) -> AuthContext`, bộ test xác thực (cả case lỗi).                                         |
 | **Phần 2** | Mã hóa phía Client & Giao diện điều khiển (CLI) | AES-256-GCM (nonce 96-bit CSPRNG, auth tag 128-bit, AAD gắn `note_id`/`filename`); mỗi ghi chú dùng 1 `note_key` 256-bit riêng bọc bằng Master Key dẫn xuất từ mật khẩu (HKDF/Argon2id); CLI upload/download/liệt kê/xóa/hủy chia sẻ.                                             | Module `common/crypto_aes_gcm`, `server/notes/`, `client/cli_controller`, `client/note_client`, bộ test mã hóa/giải mã & bảo vệ khóa. |
 | **Phần 3** | Mã hóa đầu-cuối (E2EE)                            | Trao đổi khóa Diffie-Hellman (X25519 hoặc ECDH P-256) + HKDF-SHA256 tạo khóa phiên duy nhất cho mỗi lần chia sẻ giữa 2 người dùng/thiết bị; bọc khóa ghi chú/payload; **hủy khóa phiên** (`OPENSSL_cleanse`) ngay sau khi dùng.                                          | Module `common/crypto_dh`, `server/e2ee/`, `client/e2ee_client`, bộ test trao đổi khóa & khóa phiên.                                      |
-| **Phần 4** | Kiểm soát thời gian truy cập                       | Tạo & xác thực URL tạm thời từ `note_id`, khóa mã hóa (nằm ở `#fragment`), thời hạn và metadata (số lượt truy cập, yêu cầu xác thực, người nhận cho phép); thực thi quy tắc phía server chống race condition; thu hồi chia sẻ & tự động xóa dữ liệu hết hạn. | Module `common/share_url`, `server/access_control/`, `routes/share_routes`, `client/share_client` và bộ test giới hạn truy cập. |
+| **Phần 4** | Kiểm soát thời gian truy cập                       | Tạo & xác thực URL tạm thời từ `note_id`, khóa mã hóa (nằm ở `#fragment`), thời hạn (`expires_at`), giới hạn lượt (`max_views`) và cờ `require_auth`; thực thi quy tắc phía server (atomic UPDATE chống race condition); thu hồi link & dọn bản ghi hết hạn. | Module `common/share_url`, `server/access_control/`, `routes/share_routes`, `client/share_client` và bộ test giới hạn truy cập. |
 
 ### 4.2 Database Schema chung (SQLite3)
 
@@ -224,29 +224,20 @@ CREATE TABLE IF NOT EXISTS e2ee_shares (
 );
 
 -- Phần 4: Liên kết URL tạm thời (Time-sensitive Access Control)
--- Liên kết tạm thời kèm index trên (status, expires_at) và (owner_id, created_at)
+-- Kèm index trên (status, expires_at) và (owner_id, created_at)
 CREATE TABLE IF NOT EXISTS share_links (
-    share_id              TEXT PRIMARY KEY,
-    note_id               TEXT NOT NULL REFERENCES notes(note_id) ON DELETE CASCADE,
-    owner_id              TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
-    share_mode            TEXT NOT NULL,       -- 'link_key' | 'e2ee_dh'
-    share_ciphertext_path TEXT,
-    iv                    BLOB,
-    auth_tag              BLOB,
-    aad                   BLOB,
-    expires_at            INTEGER NOT NULL,
-    max_views             INTEGER NOT NULL DEFAULT 0, -- 0 = không giới hạn
-    current_views         INTEGER NOT NULL DEFAULT 0,
-    require_auth          INTEGER NOT NULL DEFAULT 0, -- 0 | 1
-    allowed_user_id       TEXT REFERENCES users(user_id) ON DELETE SET NULL,
-    auto_delete_note      INTEGER NOT NULL DEFAULT 0, -- 0 | 1
-    hmac_sig              TEXT NOT NULL,
-    status                TEXT NOT NULL DEFAULT 'ACTIVE', -- ACTIVE | EXPIRED | EXHAUSTED | REVOKED | PURGED
-    e2ee_wrapped_key      BLOB,
-    e2ee_ephemeral_pub    BLOB,
-    created_at            INTEGER NOT NULL,
-    revoked_at            INTEGER,
-    last_accessed_at      INTEGER
+    share_id         TEXT PRIMARY KEY,
+    note_id          TEXT NOT NULL REFERENCES notes(note_id) ON DELETE CASCADE,
+    owner_id         TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    expires_at       INTEGER NOT NULL,
+    max_views        INTEGER NOT NULL DEFAULT 0 CHECK (max_views >= 0), -- 0 = không giới hạn
+    current_views    INTEGER NOT NULL DEFAULT 0 CHECK (current_views >= 0),
+    require_auth     INTEGER NOT NULL DEFAULT 0 CHECK (require_auth IN (0, 1)),
+    status           TEXT NOT NULL DEFAULT 'ACTIVE'
+                     CHECK (status IN ('ACTIVE', 'EXPIRED', 'EXHAUSTED', 'REVOKED')),
+    created_at       INTEGER NOT NULL,
+    revoked_at       INTEGER,
+    last_accessed_at INTEGER
 );
 ```
 
@@ -259,7 +250,7 @@ CREATE TABLE IF NOT EXISTS share_links (
   - `200 OK`, `201 Created`: Thành công.
   - `400 Bad Request`: Dữ liệu đầu vào / tham số URL không hợp lệ.
   - `401 Unauthorized`: Thiếu hoặc sai JWT / thông tin đăng nhập.
-  - `403 Forbidden`: Đã xác thực nhưng không có quyền (không phải chủ sở hữu, sai `allowed_user_id`, sai chữ ký HMAC).
+  - `403 Forbidden`: Đã xác thực nhưng không có quyền (không phải chủ sở hữu, không đủ quyền truy cập).
   - `404 Not Found`: Không tìm thấy người dùng, ghi chú hoặc liên kết.
   - `409 Conflict`: Trùng username hoặc xung đột trạng thái tài nguyên.
   - `410 Gone`: Liên kết chia sẻ đã hết hạn, hết lượt truy cập hoặc đã bị thu hồi.
@@ -269,7 +260,6 @@ CREATE TABLE IF NOT EXISTS share_links (
 | :----- | :---------------------------------------- | :---------------: | :--------------------------------------------------------------------------------- | :---------: |
 | Auth   | `POST /api/v1/auth/register`            |      Không      | Đăng ký tài khoản mới, nhận `user_id` & `kdf_salt`.                     |   Phần 1   |
 | Auth   | `POST /api/v1/auth/login`               |      Không      | Đăng nhập, trả JWT và `kdf_salt`.                                           |   Phần 1   |
-| Auth   | `POST /api/v1/auth/logout`              |        Có        | Thu hồi phiên hiện tại (đưa `jti` vào denylist nếu có).                 |   Phần 1   |
 | Notes  | `POST /api/v1/notes`                    |        Có        | Tải lên ghi chú đã mã hóa phía client cùng `wrapped_key`.               |   Phần 2   |
 | Notes  | `GET /api/v1/notes`                     |        Có        | Liệt kê ghi chú của người dùng hiện tại.                                  |   Phần 2   |
 | Notes  | `GET /api/v1/notes/:note_id`            |        Có        | Tải ciphertext + metadata + `wrapped_key` để client giải mã.                |   Phần 2   |
@@ -281,9 +271,10 @@ CREATE TABLE IF NOT EXISTS share_links (
 | E2EE   | `DELETE /api/v1/e2ee/shares/:id`        |        Có        | Hủy chia sẻ E2EE.                                                                |   Phần 3   |
 | Shares | `POST /api/v1/shares`                   |        Có        | Tạo URL tạm thời cho ghi chú.                                                  |   Phần 4   |
 | Shares | `GET /api/v1/shares`                    |        Có        | Liệt kê các URL chia sẻ do user hiện tại tạo.                               |   Phần 4   |
-| Shares | `GET /api/v1/shares/:share_id/meta`     |    Tùy chọn    | Trả metadata tối thiểu (không tăng lượt xem).                               |   Phần 4   |
-| Shares | `GET /api/v1/shares/:share_id`          | Tùy chính sách | Xác thực chữ ký + chính sách + atomic decrement lượt xem, trả ciphertext. |   Phần 4   |
-| Shares | `DELETE /api/v1/shares/:share_id`       |        Có        | Thu hồi URL chia sẻ & xóa ngay `share_ciphertext`.                            |   Phần 4   |
+| Shares | `GET /api/v1/shares/:share_id`          | Tùy chính sách | Kiểm tra `require_auth`, hạn & atomic decrement lượt xem, trả ciphertext ghi chú. |   Phần 4   |
+| Shares | `DELETE /api/v1/shares/:share_id`       |        Có        | Thu hồi URL chia sẻ (`REVOKED`).                                               |   Phần 4   |
+
+> **Gợi ý cho mục *Cải tiến tương lai* trong báo cáo:** có thể nêu các mở rộng ngoài yêu cầu cơ bản như danh sách thu hồi JWT (`jti` denylist), chữ ký HMAC trên URL, giới hạn theo `allowed_user_id`, cờ `auto_delete_note`, luồng nền tự dọn (`ExpirationSweeper`), và HTTPS/TLS bắt buộc.
 
 ---
 

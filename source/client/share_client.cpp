@@ -6,8 +6,9 @@ ShareClient::ShareClient(const ApiClient& api) : api_(api) {}
 
 std::optional<std::string> ShareClient::createShareLink(const std::string& /*token*/,
                                                         const CreateShareOptions& /*options*/,
+                                                        const std::string& /*key_b64url*/,
                                                         std::string* error_out) const {
-    // TODO: Part 4 - generate share_key, encrypt copy, POST /api/v1/shares, append #k=.
+    // TODO: Part 4 - call POST /api/v1/shares and append #k=<key_b64url> locally.
     (void)api_;
     if (error_out != nullptr) {
         *error_out = "TODO: Part 4 - createShareLink not implemented yet";
@@ -15,10 +16,8 @@ std::optional<std::string> ShareClient::createShareLink(const std::string& /*tok
     return std::nullopt;
 }
 
-ApiResponse ShareClient::listShareLinks(const std::string& /*token*/,
-                                        const std::optional<std::string>& /*status_filter*/,
-                                        const std::optional<std::string>& /*note_id_filter*/) const {
-    // TODO: Part 4 - call GET /api/v1/shares with optional filters.
+ApiResponse ShareClient::listShareLinks(const std::string& /*token*/) const {
+    // TODO: Part 4 - call GET /api/v1/shares.
     ApiResponse resp;
     resp.error_message = "TODO: Part 4 - listShareLinks not implemented yet";
     return resp;

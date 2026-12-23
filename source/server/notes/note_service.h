@@ -1,25 +1,33 @@
 #pragma once
 
 #include "server/db/database.h"
-#include "server/notes/note_types.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace secnote::server {
 
-class NoteService final : public INoteOwnershipChecker {
+// Thông tin tóm tắt của một ghi chú trả về khi liệt kê.
+struct NoteSummary {
+    std::string note_id;
+    std::string owner_id;
+    std::int64_t size_bytes = 0;
+    std::int64_t created_at = 0;
+};
+
+// TODO: Part 2 - Cài đặt CRUD bảng `notes` và lưu/đọc/xóa file ciphertext trong storage/.
+class NoteService {
 public:
     explicit NoteService(Database& db);
 
-    // Kiểm tra ghi chú có tồn tại trong DB hay không (dùng chung cho Phần 4).
-    bool noteExists(const std::string& note_id) const override;
-    // Kiểm tra user_id có sở hữu note_id hay không (chống tạo link cho note người khác).
-    bool isOwner(const std::string& user_id, const std::string& note_id) const override;
-    // Xóa ghi chú trong DB và file blob mã hóa trên đĩa (dùng cho delete & auto_delete_note).
-    bool deleteNoteById(const std::string& note_id) override;
-
-    // TODO: Part 2 - Liệt kê các ghi chú của owner_id (bổ sung thêm uploadNote, getNote).
+    // Kiểm tra note_id có tồn tại trong bảng `notes` không (Phần 4 gọi khi tạo link).
+    bool noteExists(const std::string& note_id) const;
+    // Kiểm tra user_id có phải chủ sở hữu của note_id không (chống tạo link trộm).
+    bool isOwner(const std::string& user_id, const std::string& note_id) const;
+    // Xóa bản ghi trong `notes` và file blob ciphertext tương ứng trên ổ đĩa.
+    bool deleteNoteById(const std::string& note_id);
+    // Liệt kê các ghi chú thuộc sở hữu của owner_id (bổ sung thêm uploadNote, getNote).
     std::vector<NoteSummary> listNotes(const std::string& owner_id) const;
 
 private:

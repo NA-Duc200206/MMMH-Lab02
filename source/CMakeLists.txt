@@ -40,16 +40,11 @@ add_library(secnote_server_lib STATIC
     server/db/database.cpp
     server/http/router.cpp
     server/http/http_server.cpp
-    server/auth/auth_service.cpp
-    server/auth/password_hasher.cpp
     server/auth/jwt_manager.cpp
-    server/auth/user_repository.cpp
+    server/auth/auth_service.cpp
     server/notes/note_service.cpp
     server/e2ee/e2ee_service.cpp
-    server/access_control/share_crypto.cpp
-    server/access_control/share_repository.cpp
     server/access_control/share_service.cpp
-    server/access_control/expiration_sweeper.cpp
     server/routes/auth_routes.cpp
     server/routes/note_routes.cpp
     server/routes/e2ee_routes.cpp

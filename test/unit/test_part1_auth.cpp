@@ -1,4 +1,5 @@
 #include "server/auth/auth_service.h"
+#include "server/auth/jwt_manager.h"
 
 #include <gtest/gtest.h>
 

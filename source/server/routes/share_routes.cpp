@@ -16,10 +16,6 @@ void registerShareRoutes(HttpRouter& router,
         return HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 4 - list share links");
     });
 
-    router.get("/api/v1/shares/:share_id/meta", [](const HttpRequest&) {
-        return HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 4 - get share metadata");
-    });
-
     router.get("/api/v1/shares/:share_id", [](const HttpRequest&) {
         return HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 4 - access share link");
     });

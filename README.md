@@ -16,8 +16,7 @@
 
 ## Tài liệu & kế hoạch
 
-- **Checklist TODO từng thành viên (ai sửa file nào):** [`docs/TODO.md`](docs/TODO.md)
-- **Hướng dẫn codebase (file/hàm nào làm gì):** [`docs/codebase-guide.md`](docs/codebase-guide.md)
+- **Hướng dẫn codebase & checklist TODO từng thành viên:** [`docs/GUIDE.md`](docs/GUIDE.md)
 - **Kế hoạch tổng thể dự án:** [`docs/plan/project-plan.md`](docs/plan/project-plan.md)
 
 ## Build & chạy test nhanh

@@ -6,7 +6,7 @@
 
 namespace secnote::server {
 
-// Gắn 5 endpoint URL tạm thời (POST/GET /api/v1/shares, GET meta, GET/DELETE :share_id).
+// Gắn 4 endpoint URL tạm thời (POST/GET /api/v1/shares, GET/DELETE /api/v1/shares/:share_id).
 void registerShareRoutes(HttpRouter& router,
                          ShareService& share_service,
                          const IAuthVerifier& auth_verifier);

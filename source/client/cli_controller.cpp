@@ -19,8 +19,7 @@ void CliController::printUsage() const {
         << "  health                                             Check server health\n\n"
         << "  [Part 1 - Auth]\n"
         << "  register <username>                                Register a new account\n"
-        << "  login <username>                                   Login and store JWT\n"
-        << "  logout                                             Logout and clear session\n\n"
+        << "  login <username>                                   Login and store JWT\n\n"
         << "  [Part 2 - Notes]\n"
         << "  upload <file_path>                                 Encrypt & upload a note\n"
         << "  list                                               List your notes\n"
@@ -30,10 +29,9 @@ void CliController::printUsage() const {
         << "  e2ee-share <note_id> --to <username>               Share via Diffie-Hellman E2EE\n\n"
         << "  [Part 4 - Time-sensitive Access Control]\n"
         << "  share <note_id> --ttl <sec> [--max-views N]\n"
-        << "        [--require-auth] [--allow-user <id>]\n"
-        << "        [--auto-delete-note]                         Create temporary share URL\n"
+        << "        [--require-auth]                             Create temporary share URL\n"
         << "  shares                                             List your share links\n"
-        << "  revoke <share_id>                                  Revoke & purge a share link\n"
+        << "  revoke <share_id>                                  Revoke a share link\n"
         << "  open-url \"<url>\" --out <path>                      Open & decrypt a share URL\n";
 }
 
@@ -55,9 +53,9 @@ int CliController::run(const std::vector<std::string>& args) const {
         return (resp.status_code >= 200 && resp.status_code < 300) ? 0 : 1;
     }
 
-    if (cmd == "register" || cmd == "login" || cmd == "logout" || cmd == "upload" ||
-        cmd == "list" || cmd == "download" || cmd == "delete" || cmd == "e2ee-share" ||
-        cmd == "share" || cmd == "shares" || cmd == "revoke" || cmd == "open-url") {
+    if (cmd == "register" || cmd == "login" || cmd == "upload" || cmd == "list" ||
+        cmd == "download" || cmd == "delete" || cmd == "e2ee-share" || cmd == "share" ||
+        cmd == "shares" || cmd == "revoke" || cmd == "open-url") {
         std::cerr << "[INFO] Command '" << cmd << "' is scaffolded and not implemented yet.\n";
         return 2;
     }

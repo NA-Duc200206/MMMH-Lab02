@@ -25,14 +25,6 @@ std::optional<AuthSession> AuthClient::login(const std::string& /*username*/,
     return std::nullopt;
 }
 
-bool AuthClient::logout(const std::string& /*token*/, std::string* error_out) const {
-    // TODO: Part 1 - call POST /api/v1/auth/logout with Bearer JWT.
-    if (error_out != nullptr) {
-        *error_out = "TODO: Part 1 - logout not implemented yet";
-    }
-    return false;
-}
-
 bool AuthClient::saveSession(const AuthSession& /*session*/,
                              const std::string& /*session_file_path*/) {
     // TODO: Part 1 - persist active JWT & kdf_salt with restrictive file permissions (0600).
@@ -45,7 +37,7 @@ std::optional<AuthSession> AuthClient::loadSession(const std::string& /*session_
 }
 
 bool AuthClient::clearSession(const std::string& /*session_file_path*/) {
-    // TODO: Part 1 - remove saved session file on logout.
+    // TODO: Part 1 - remove saved session file.
     return false;
 }
 

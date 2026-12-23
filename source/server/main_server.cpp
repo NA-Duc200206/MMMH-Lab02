@@ -1,11 +1,8 @@
-#include "common/clock.h"
 #include "common/config.h"
 #include "common/crypto_aes_gcm.h"
-#include "server/access_control/expiration_sweeper.h"
-#include "server/access_control/share_crypto.h"
-#include "server/access_control/share_repository.h"
 #include "server/access_control/share_service.h"
 #include "server/auth/auth_service.h"
+#include "server/auth/jwt_manager.h"
 #include "server/db/database.h"
 #include "server/e2ee/e2ee_service.h"
 #include "server/http/http_server.h"
@@ -42,20 +39,29 @@ std::string getEnvOrDefault(const char* name, const std::string& fallback) {
     return std::string(val);
 }
 
-std::vector<std::uint8_t> loadLinkSecret() {
-    const char* env_secret = std::getenv("SECNOTE_LINK_SECRET");
+std::vector<std::uint8_t> loadJwtSecret() {
+    const char* env_secret = std::getenv("SECNOTE_JWT_SECRET");
     if (env_secret != nullptr && *env_secret != '\0') {
         const std::string s(env_secret);
-        if (s.size() >= secnote::common::kLinkSecretMinBytes) {
+        if (s.size() >= secnote::common::kJwtSecretMinBytes) {
             return std::vector<std::uint8_t>(s.begin(), s.end());
         }
-        std::cerr << "[WARN] SECNOTE_LINK_SECRET is shorter than "
-                  << secnote::common::kLinkSecretMinBytes
+        std::cerr << "[WARN] SECNOTE_JWT_SECRET is shorter than "
+                  << secnote::common::kJwtSecretMinBytes
                   << " bytes; generating ephemeral CSPRNG secret instead.\n";
     } else {
-        std::cerr << "[WARN] SECNOTE_LINK_SECRET not set; using ephemeral CSPRNG secret.\n";
+        std::cerr << "[WARN] SECNOTE_JWT_SECRET not set; using ephemeral CSPRNG secret.\n";
     }
-    return secnote::common::generateRandomBytes(secnote::common::kLinkSecretMinBytes);
+    return secnote::common::generateRandomBytes(secnote::common::kJwtSecretMinBytes);
+}
+
+std::string loadAuthPepper() {
+    const char* env_pepper = std::getenv("SECNOTE_AUTH_PEPPER");
+    if (env_pepper != nullptr && *env_pepper != '\0') {
+        return std::string(env_pepper);
+    }
+    std::cerr << "[WARN] SECNOTE_AUTH_PEPPER not set; using empty pepper for dev.\n";
+    return {};
 }
 
 }  // namespace
@@ -75,25 +81,17 @@ int main() {
     if (db_file.has_parent_path()) {
         std::filesystem::create_directories(db_file.parent_path());
     }
-    const std::filesystem::path storage_dir(storage_dir_str);
-    std::filesystem::create_directories(storage_dir);
+    std::filesystem::create_directories(storage_dir_str);
 
     secnote::server::Database db(db_path);
     db.initializeSchema();
 
-    secnote::common::SystemClock clock;
-    secnote::server::AuthService auth_service(db);
+    secnote::server::JwtManager jwt_manager(loadJwtSecret());
+    secnote::server::AuthService auth_service(db, jwt_manager, loadAuthPepper());
     secnote::server::NoteService note_service(db);
     secnote::server::E2eeService e2ee_service(db);
-
-    secnote::server::ShareCrypto share_crypto(loadLinkSecret());
-    secnote::server::ShareRepository share_repo(db);
     const std::string base_url = "http://" + host + ":" + std::to_string(port);
-    secnote::server::ShareService share_service(
-        share_repo, share_crypto, note_service, clock, storage_dir, base_url);
-
-    secnote::server::ExpirationSweeper sweeper(
-        share_service, std::chrono::seconds(secnote::common::kDefaultSweepIntervalSeconds));
+    secnote::server::ShareService share_service(db, note_service, base_url);
 
     secnote::server::HttpRouter router;
     router.get("/api/v1/health", [](const secnote::server::HttpRequest&) {
@@ -110,7 +108,6 @@ int main() {
         return 1;
     }
 
-    sweeper.start();
     std::cout << "[INFO] SecNote server listening on " << base_url << "\n";
 
     while (!g_shutdown_requested.load()) {
@@ -118,7 +115,6 @@ int main() {
     }
 
     std::cout << "[INFO] Shutting down server...\n";
-    sweeper.stop();
     server.stop();
     return 0;
 }
