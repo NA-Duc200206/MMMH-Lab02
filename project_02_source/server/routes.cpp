@@ -1,10 +1,38 @@
 #include "server/routes.h"
 
+#include "common/crypto_utils.h"
+
 #include <nlohmann/json.hpp>
 
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace secnote::server {
+namespace {
+
+std::optional<std::vector<std::uint8_t>> parseB64Field(const nlohmann::json& body,
+                                                       const char* field,
+                                                       std::size_t expected_size = 0,
+                                                       bool allow_empty = false) {
+    if (!body.contains(field) || !body.at(field).is_string()) {
+        return std::nullopt;
+    }
+    const std::string encoded = body.at(field).get<std::string>();
+    if (!allow_empty && encoded.empty()) {
+        return std::nullopt;
+    }
+    auto decoded = crypto::fromBase64(encoded);
+    if (!decoded.has_value()) {
+        return std::nullopt;
+    }
+    if (expected_size > 0 && decoded->size() != expected_size) {
+        return std::nullopt;
+    }
+    return decoded;
+}
+
+}  // namespace
 
 std::optional<Session> verifyBearer(const http::HttpRequest& req,
                                     AuthService& auth,
@@ -19,8 +47,8 @@ void registerRoutes(http::HttpRouter& router,
                     AuthService& auth,
                     std::mutex& auth_mu,
                     ServerDb& db,
+                    NoteStore& note_store,
                     ShareService& share_service) {
-    (void)db;
     (void)share_service;
 
     // Health check
@@ -54,7 +82,7 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::json(201, nlohmann::json{{"ok", true}, {"message", res.message}});
     });
 
-    router.post("/api/v1/auth/login", [&auth, &auth_mu](const http::HttpRequest& req) {
+    router.post("/api/v1/auth/login", [&auth, &auth_mu, &db](const http::HttpRequest& req) {
         nlohmann::json body;
         try {
             body = nlohmann::json::parse(req.body);
@@ -66,17 +94,21 @@ void registerRoutes(http::HttpRouter& router,
             return http::HttpResponse::error(400, "INVALID_INPUT", "Thiếu username hoặc password.");
         }
 
+        const std::string username = body.at("username").get<std::string>();
         AuthResult res;
         {
             std::lock_guard<std::mutex> lock(auth_mu);
-            res = auth.login(body.at("username").get<std::string>(),
-                             body.at("password").get<std::string>());
+            res = auth.login(username, body.at("password").get<std::string>());
         }
         if (!res.ok) {
             return http::HttpResponse::error(401, "LOGIN_FAILED", res.message);
         }
-        return http::HttpResponse::json(
-            200, nlohmann::json{{"ok", true}, {"token", res.token}, {"message", res.message}});
+        const auto salt = db.getOrCreateKdfSalt(username);
+        return http::HttpResponse::json(200,
+                                        nlohmann::json{{"ok", true},
+                                                       {"token", res.token},
+                                                       {"kdf_salt_b64", crypto::toBase64(salt)},
+                                                       {"message", res.message}});
     });
 
     router.post("/api/v1/auth/logout", [&auth, &auth_mu](const http::HttpRequest& req) {
@@ -95,19 +127,127 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::json(200, nlohmann::json{{"ok", true}, {"message", res.message}});
     });
 
-    // Part 2 - Notes (TODO)
-    router.post("/api/v1/notes", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 2 - upload note");
+    // Part 2 - Encrypted Notes (Zero-Knowledge server storage)
+    router.post("/api/v1/notes", [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
+        const auto session = verifyBearer(req, auth, auth_mu);
+        if (!session.has_value()) {
+            return http::HttpResponse::error(401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+        }
+
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const nlohmann::json::exception&) {
+            return http::HttpResponse::error(400, "INVALID_JSON", "JSON không hợp lệ.");
+        }
+
+        const auto encrypted_meta = parseB64Field(body, "encrypted_meta_b64");
+        const auto ciphertext = parseB64Field(body, "ciphertext_b64", 0, true);
+        const auto iv = parseB64Field(body, "iv_b64", crypto::kGcmIvBytes);
+        const auto auth_tag = parseB64Field(body, "auth_tag_b64", crypto::kGcmTagBytes);
+        const auto wrapped_key = parseB64Field(body, "wrapped_key_b64", crypto::kAes256KeyBytes);
+        const auto key_wrap_iv = parseB64Field(body, "key_wrap_iv_b64", crypto::kGcmIvBytes);
+        const auto key_wrap_tag = parseB64Field(body, "key_wrap_tag_b64", crypto::kGcmTagBytes);
+
+        if (!encrypted_meta || !ciphertext || !iv || !auth_tag || !wrapped_key || !key_wrap_iv ||
+            !key_wrap_tag) {
+            return http::HttpResponse::error(
+                400, "INVALID_INPUT", "Thiếu hoặc sai định dạng/độ dài trường dữ liệu mã hóa.");
+        }
+
+        CreateNoteInput input;
+        input.encrypted_meta = *encrypted_meta;
+        input.ciphertext = *ciphertext;
+        input.iv = *iv;
+        input.auth_tag = *auth_tag;
+        input.wrapped_key = *wrapped_key;
+        input.key_wrap_iv = *key_wrap_iv;
+        input.key_wrap_tag = *key_wrap_tag;
+
+        try {
+            const std::string note_id = note_store.createNote(session->username, input);
+            return http::HttpResponse::json(
+                201,
+                nlohmann::json{{"ok", true}, {"note_id", note_id}, {"message", "Đã lưu ghi chú."}});
+        } catch (const std::exception& e) {
+            return http::HttpResponse::error(500, "STORAGE_ERROR", e.what());
+        }
     });
-    router.get("/api/v1/notes", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 2 - list notes");
+
+    router.get("/api/v1/notes", [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
+        const auto session = verifyBearer(req, auth, auth_mu);
+        if (!session.has_value()) {
+            return http::HttpResponse::error(401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+        }
+
+        const auto notes = note_store.listNotesByOwner(session->username);
+        nlohmann::json items = nlohmann::json::array();
+        for (const auto& n : notes) {
+            items.push_back(nlohmann::json{
+                {"note_id", n.note_id},
+                {"encrypted_meta_b64", crypto::toBase64(n.encrypted_meta)},
+                {"wrapped_key_b64", crypto::toBase64(n.wrapped_key)},
+                {"key_wrap_iv_b64", crypto::toBase64(n.key_wrap_iv)},
+                {"key_wrap_tag_b64", crypto::toBase64(n.key_wrap_tag)},
+                {"size_bytes", n.size_bytes},
+                {"created_at", n.created_at},
+                {"updated_at", n.updated_at},
+                {"has_active_share", n.has_active_share},
+            });
+        }
+        return http::HttpResponse::json(200, nlohmann::json{{"ok", true}, {"notes", items}});
     });
-    router.get("/api/v1/notes/:note_id", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 2 - get note");
-    });
-    router.del("/api/v1/notes/:note_id", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 2 - delete note");
-    });
+
+    router.get("/api/v1/notes/:note_id",
+               [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
+                   const auto session = verifyBearer(req, auth, auth_mu);
+                   if (!session.has_value()) {
+                       return http::HttpResponse::error(
+                           401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+                   }
+                   const auto it = req.path_params.find("note_id");
+                   if (it == req.path_params.end() || !NoteStore::isValidNoteId(it->second)) {
+                       return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
+                   }
+                   const auto note = note_store.getNoteForOwner(session->username, it->second);
+                   if (!note.has_value()) {
+                       return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
+                   }
+                   return http::HttpResponse::json(
+                       200,
+                       nlohmann::json{
+                           {"ok", true},
+                           {"note_id", note->note_id},
+                           {"encrypted_meta_b64", crypto::toBase64(note->encrypted_meta)},
+                           {"ciphertext_b64", crypto::toBase64(note->ciphertext)},
+                           {"iv_b64", crypto::toBase64(note->iv)},
+                           {"auth_tag_b64", crypto::toBase64(note->auth_tag)},
+                           {"wrapped_key_b64", crypto::toBase64(note->wrapped_key)},
+                           {"key_wrap_iv_b64", crypto::toBase64(note->key_wrap_iv)},
+                           {"key_wrap_tag_b64", crypto::toBase64(note->key_wrap_tag)},
+                           {"size_bytes", note->size_bytes},
+                           {"created_at", note->created_at},
+                           {"updated_at", note->updated_at},
+                       });
+               });
+
+    router.del("/api/v1/notes/:note_id",
+               [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
+                   const auto session = verifyBearer(req, auth, auth_mu);
+                   if (!session.has_value()) {
+                       return http::HttpResponse::error(
+                           401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+                   }
+                   const auto it = req.path_params.find("note_id");
+                   if (it == req.path_params.end() || !NoteStore::isValidNoteId(it->second)) {
+                       return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
+                   }
+                   if (!note_store.deleteNote(session->username, it->second)) {
+                       return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
+                   }
+                   return http::HttpResponse::json(
+                       200, nlohmann::json{{"ok", true}, {"message", "Đã xóa ghi chú."}});
+               });
 
     // Part 3 - E2EE (TODO)
     router.put("/api/v1/e2ee/public-key", [](const http::HttpRequest&) {

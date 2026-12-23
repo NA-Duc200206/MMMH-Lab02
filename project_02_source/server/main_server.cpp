@@ -1,6 +1,7 @@
 #include "auth_service.h"
 #include "secret_file.h"
 #include "server/http_server.h"
+#include "server/note_store.h"
 #include "server/routes.h"
 #include "server/server_db.h"
 #include "server/share_service.h"
@@ -52,11 +53,13 @@ int main() {
 
         secnote::server::ServerDb server_db(db_path);
         server_db.initializeSchema();
+        secnote::server::NoteStore note_store(server_db, storage_dir);
         const std::string base_url = "http://" + host + ":" + std::to_string(port);
         secnote::server::ShareService share_service(server_db, base_url);
 
         secnote::http::HttpRouter router;
-        secnote::server::registerRoutes(router, auth_service, auth_mu, server_db, share_service);
+        secnote::server::registerRoutes(
+            router, auth_service, auth_mu, server_db, note_store, share_service);
 
         secnote::http::HttpServer server(host, port, router);
         if (!server.start()) {

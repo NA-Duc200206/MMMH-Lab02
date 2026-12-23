@@ -3,6 +3,7 @@
 #include "client/api_client.h"
 #include "note_service.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -12,7 +13,9 @@ namespace secnote::client {
 // Dùng thẳng với runCli(service) trong cli.cpp mà không cần sửa giao diện dòng lệnh của nhóm.
 class RemoteNoteService final : public NoteService {
 public:
-    explicit RemoteNoteService(std::string server_url = "http://127.0.0.1:8080");
+    explicit RemoteNoteService(std::string server_url = "http://127.0.0.1:8080",
+                               bool low_cost_kdf = false);
+    ~RemoteNoteService() override;
 
     // Đã nối thật qua HTTP tới AuthService trên server (/api/v1/auth/*).
     Result registerUser(const std::string& user, const std::string& pass) override;
@@ -20,7 +23,7 @@ public:
     void logout() override;
     std::string currentUser() const override;
 
-    // TODO: Part 2 - Mã hóa AES-256-GCM ở client & gọi /api/v1/notes*.
+    // Mã hóa AES-256-GCM ở client & gọi /api/v1/notes*.
     Result upload(const std::string& path) override;
     std::vector<Note> listNotes() const override;
     Result download(const std::string& id, const std::string& outPath) override;
@@ -37,8 +40,10 @@ public:
 
 private:
     http::ApiClient api_;
+    bool low_cost_kdf_ = false;
     std::string token_;
     std::string user_;
+    std::vector<std::uint8_t> master_key_;
 };
 
 }  // namespace secnote::client

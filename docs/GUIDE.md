@@ -13,7 +13,7 @@ Cấu trúc đã được thu gọn tối đa, giữ nguyên **100% 20 file gố
 [Server: main_server.cpp] ◄── HttpServer (libmicrohttpd) + HttpRouter
        ├── /api/v1/health   ──► 200 {"status":"ok"}
        ├── /api/v1/auth/*   ──► AuthService (CỦA THẮNG - ĐÃ NỐI THẬT!)
-       ├── /api/v1/notes/*  ──► TODO Phần 2
+       ├── /api/v1/notes/*  ──► NoteStore (ĐÃ NỐI THẬT!)
        ├── /api/v1/e2ee/*   ──► TODO Phần 3
        └── /api/v1/shares/* ──► ShareService (TODO Phần 4)
 ```
@@ -50,10 +50,10 @@ ctest --test-dir build-test --output-on-failure
   - `project_02_source/server/routes.cpp` (`POST /api/v1/auth/{register,login,logout}` + `verifyBearer()`).
   - `project_02_test/test_auth.cpp`, `test_adapter.cpp`, `test_server_http.cpp`.
 
-- **Phần 2 — Mã hóa Client & Ghi chú *(TODO)***
-  - [ ] Cài mã hóa/giải mã AES-256-GCM (khóa riêng từng ghi chú, bọc khóa bằng Master Key) và nối `upload`/`listNotes`/`download`/`remove` trong `client/remote_note_service.cpp`.
-  - [ ] Thay stub `501` của `/api/v1/notes*` trong `server/routes.cpp` (dùng `verifyBearer` + bảng `notes` trong `server_db.cpp`).
-  - [ ] Thêm test vào `project_02_test/`.
+- **Phần 2 — Mã hóa Client & Ghi chú *(ĐÃ XONG & ĐÃ NỐI HTTP)***
+  - [x] Cài mã hóa/giải mã AES-256-GCM (`common/crypto_utils.{h,cpp}` — khóa riêng từng ghi chú, bọc khóa bằng Master Key dẫn xuất từ Argon2id) và nối `upload`/`listNotes`/`download`/`remove` trong `client/remote_note_service.cpp`.
+  - [x] Lưu trữ ciphertext trên đĩa & metadata trong SQLite (`server/note_store.{h,cpp}`, bảng `user_kdf_salts` trong `server/server_db.{h,cpp}`) và nối `/api/v1/notes*` trong `server/routes.cpp`.
+  - [x] Thêm test vào `project_02_test/test_note_encryption.cpp`.
 
 - **Phần 3 — E2EE Diffie-Hellman *(TODO)***
   - [ ] Cài trao đổi khóa Diffie-Hellman (X25519) + HKDF tạo khóa phiên duy nhất, hủy khóa phiên sau khi dùng; nối `shareToUser`/`receive` trong `client/remote_note_service.cpp`.
