@@ -38,3 +38,25 @@ MMMH-Lab02/
 ├── report/         # Báo cáo LaTeX
 └── README.md
 ```
+
+## Biên dịch và chạy
+
+```bash
+cmake -S source -B build
+cmake --build build
+```
+
+Chạy `./build/secure_notes` (Visual Studio: `build\Debug\secure_notes.exe`). Hoặc dùng g++ trực tiếp:
+
+```bash
+g++ -std=c++17 source/*.cpp -o secure_notes
+```
+
+## Tiến độ
+
+- [x] Giao diện dòng lệnh (đang chạy với `MockService`: dữ liệu trong RAM, chưa mã hóa)
+- [ ] Đăng ký/đăng nhập, JWT
+- [ ] Mã hóa AES phía client
+- [ ] Server và URL chia sẻ có thời hạn
+- [ ] Mã hóa đầu-cuối (Diffie-Hellman)
+- [ ] Kiểm thử, báo cáo
