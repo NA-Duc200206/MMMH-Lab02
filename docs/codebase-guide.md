@@ -4,7 +4,6 @@ Tài liệu này giúp 4 thành viên nắm nhanh cách build/chạy dự án, a
 
 Xem thêm:
 - Kế hoạch tổng thể & hợp đồng API/DB: [project-plan.md](plan/project-plan.md)
-- Kế hoạch chi tiết Phần 4: [part4-access-control-plan.md](plan/part4-access-control-plan.md)
 - Đề bài gốc: [Lab02.pdf](Lab02.pdf)
 
 ---

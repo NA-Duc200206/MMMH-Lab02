@@ -116,8 +116,7 @@ MMMH-Lab02/
 ├── docs/
 │   ├── Lab02.pdf
 │   └── plan/
-│       ├── project-plan.md
-│       └── part4-access-control-plan.md
+│       └── project-plan.md
 ├── source/
 │   ├── CMakeLists.txt
 │   ├── common/                    # Module dùng chung giữa client & server
@@ -175,7 +174,7 @@ Trước deadline, viết script (hoặc quy trình thủ công có kiểm chứ
 | **Phần 1** | Xác thực người dùng & Quản lý phiên            | Đăng ký, đăng nhập; Argon2id + random salt + server pepper; JWT (`sub`, `iat`, `exp`, `jti`), chữ ký HS256 hoặc EdDSA; kiểm tra hết hạn & chữ ký constant-time.                                                                                                                    | Module `server/auth/`, Auth Middleware `verify(req) -> AuthContext`, bộ test xác thực (cả case lỗi).                                         |
 | **Phần 2** | Mã hóa phía Client & Giao diện điều khiển (CLI) | AES-256-GCM (nonce 96-bit CSPRNG, auth tag 128-bit, AAD gắn `note_id`/`filename`); mỗi ghi chú dùng 1 `note_key` 256-bit riêng bọc bằng Master Key dẫn xuất từ mật khẩu (HKDF/Argon2id); CLI upload/download/liệt kê/xóa/hủy chia sẻ.                                             | Module `common/crypto_aes_gcm`, `server/notes/`, `client/cli_controller`, `client/note_client`, bộ test mã hóa/giải mã & bảo vệ khóa. |
 | **Phần 3** | Mã hóa đầu-cuối (E2EE)                            | Trao đổi khóa Diffie-Hellman (X25519 hoặc ECDH P-256) + HKDF-SHA256 tạo khóa phiên duy nhất cho mỗi lần chia sẻ giữa 2 người dùng/thiết bị; bọc khóa ghi chú/payload; **hủy khóa phiên** (`OPENSSL_cleanse`) ngay sau khi dùng.                                          | Module `common/crypto_dh`, `server/e2ee/`, `client/e2ee_client`, bộ test trao đổi khóa & khóa phiên.                                      |
-| **Phần 4** | Kiểm soát thời gian truy cập                       | Tạo & xác thực URL tạm thời từ `note_id`, khóa mã hóa (nằm ở `#fragment`), thời hạn và metadata (số lượt truy cập, yêu cầu xác thực, người nhận cho phép); thực thi quy tắc phía server chống race condition; thu hồi chia sẻ & tự động xóa dữ liệu hết hạn. | Xem chi tiết tại [part4-access-control-plan.md](part4-access-control-plan.md).                                                                       |
+| **Phần 4** | Kiểm soát thời gian truy cập                       | Tạo & xác thực URL tạm thời từ `note_id`, khóa mã hóa (nằm ở `#fragment`), thời hạn và metadata (số lượt truy cập, yêu cầu xác thực, người nhận cho phép); thực thi quy tắc phía server chống race condition; thu hồi chia sẻ & tự động xóa dữ liệu hết hạn. | Module `common/share_url`, `server/access_control/`, `routes/share_routes`, `client/share_client` và bộ test giới hạn truy cập. |
 
 ### 4.2 Database Schema chung (SQLite3)
 
@@ -225,7 +224,7 @@ CREATE TABLE IF NOT EXISTS e2ee_shares (
 );
 
 -- Phần 4: Liên kết URL tạm thời (Time-sensitive Access Control)
--- DDL đầy đủ & index xem trong docs/plan/part4-access-control-plan.md
+-- Liên kết tạm thời kèm index trên (status, expires_at) và (owner_id, created_at)
 CREATE TABLE IF NOT EXISTS share_links (
     share_id              TEXT PRIMARY KEY,
     note_id               TEXT NOT NULL REFERENCES notes(note_id) ON DELETE CASCADE,

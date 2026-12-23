@@ -18,7 +18,6 @@
 
 - **Hướng dẫn codebase (file/hàm nào làm gì):** [`docs/codebase-guide.md`](docs/codebase-guide.md)
 - **Kế hoạch tổng thể dự án:** [`docs/plan/project-plan.md`](docs/plan/project-plan.md)
-- **Kế hoạch chi tiết Phần 4:** [`docs/plan/part4-access-control-plan.md`](docs/plan/part4-access-control-plan.md)
 
 ## Build & chạy test nhanh
 

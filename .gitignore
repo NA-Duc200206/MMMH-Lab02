@@ -17,3 +17,6 @@ data/
 
 # LaTeX build artifacts
 report/build/
+
+# Personal local plans
+docs/plan/part4-access-control-plan.md
