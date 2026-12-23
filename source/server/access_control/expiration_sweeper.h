@@ -19,11 +19,14 @@ public:
     ExpirationSweeper(const ExpirationSweeper&) = delete;
     ExpirationSweeper& operator=(const ExpirationSweeper&) = delete;
 
+    // Khởi chạy luồng nền định kỳ gọi service_.purgeExpired() theo chu kỳ interval.
     void start();
+    // Báo hiệu dừng qua condition_variable và join() luồng nền sạch sẽ khi tắt server.
     void stop();
+    // Trả true nếu luồng nền dọn dẹp đang hoạt động.
     bool isRunning() const { return running_.load(); }
 
-    // Runs a single cleanup pass synchronously (useful for deterministic tests).
+    // Chạy đồng bộ đúng 1 lượt dọn dẹp (dùng trong unit test để không phải sleep chờ).
     std::size_t sweepOnce();
 
 private:

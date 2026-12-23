@@ -20,6 +20,7 @@ struct HttpRequest {
     std::unordered_map<std::string, std::string> query_params;
     std::unordered_map<std::string, std::string> headers;
 
+    // Tìm giá trị HTTP header không phân biệt chữ hoa/thường.
     std::optional<std::string> getHeaderCaseInsensitive(std::string_view name) const {
         auto toLower = [](std::string_view s) {
             std::string out;
@@ -38,6 +39,7 @@ struct HttpRequest {
         return std::nullopt;
     }
 
+    // Tách chuỗi JWT từ header "Authorization: Bearer <token>"; trả nullopt nếu thiếu/sai.
     std::optional<std::string> getBearerToken() const {
         const auto auth = getHeaderCaseInsensitive("Authorization");
         if (!auth.has_value()) {
@@ -57,6 +59,7 @@ struct HttpResponse {
     std::unordered_map<std::string, std::string> headers;
     std::string body;
 
+    // Tạo HTTP response dạng JSON kèm header Content-Type UTF-8.
     static HttpResponse json(int status_code, const nlohmann::json& payload) {
         HttpResponse resp;
         resp.status = status_code;
@@ -65,6 +68,7 @@ struct HttpResponse {
         return resp;
     }
 
+    // Tạo HTTP response lỗi theo chuẩn {"error": {"code": ..., "message": ...}}.
     static HttpResponse error(int status_code,
                               std::string_view code,
                               std::string_view message) {

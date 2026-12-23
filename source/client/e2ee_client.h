@@ -11,6 +11,7 @@ class E2eeClient {
 public:
     explicit E2eeClient(const ApiClient& api);
 
+    // Lấy public key người nhận, trao đổi X25519 + HKDF tạo khóa phiên, bọc khóa và xóa khóa phiên.
     bool shareNoteE2ee(const std::string& token,
                        const std::string& note_id,
                        const std::string& recipient_username);

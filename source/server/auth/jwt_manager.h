@@ -23,6 +23,7 @@ struct JwtClaims {
 // TODO: Part 1 - implement JWT signing (HS256/EdDSA), verification, expiration & jti denylist.
 class JwtManager {
 public:
+    // Lưu khóa ký JWT và thời hạn sống mặc định (giây); tự xóa khóa trong destructor.
     explicit JwtManager(std::vector<std::uint8_t> signing_secret,
                         std::int64_t ttl_seconds = 3600);
     ~JwtManager();
@@ -30,10 +31,14 @@ public:
     JwtManager(const JwtManager&) = delete;
     JwtManager& operator=(const JwtManager&) = delete;
 
+    // Ký và phát hành JWT mới chứa sub, username, jti duy nhất, iat và exp = now_unix + ttl.
     std::string issueToken(const AuthContext& user, std::int64_t now_unix) const;
+    // Kiểm tra cấu trúc, chữ ký (constant-time), hạn exp và denylist jti; trả nullopt nếu sai.
     std::optional<JwtClaims> verifyToken(std::string_view token, std::int64_t now_unix) const;
 
+    // Đưa mã định danh jti vào danh sách thu hồi (dùng khi user đăng xuất).
     void revokeToken(std::string_view jti);
+    // Kiểm tra mã jti đã bị thu hồi hay chưa (thread-safe).
     bool isRevoked(std::string_view jti) const;
 
 private:

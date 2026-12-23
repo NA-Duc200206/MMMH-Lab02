@@ -5,6 +5,7 @@
 
 namespace secnote::server {
 
+// Gắn 3 endpoint xác thực (POST /api/v1/auth/register, /login, /logout) vào router.
 void registerAuthRoutes(HttpRouter& router, AuthService& auth_service);
 
 }  // namespace secnote::server

@@ -4,7 +4,7 @@
 
 namespace secnote::server {
 
-// TODO: Part 3 - implement X25519 public key registration & E2EE share relay.
+// TODO: Part 3 - Bổ sung hàm lưu/lấy public key X25519 (bảng users) và CRUD bảng e2ee_shares.
 class E2eeService {
 public:
     explicit E2eeService(Database& db);

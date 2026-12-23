@@ -5,9 +5,11 @@
 
 namespace secnote::common {
 
+// Interface nguồn thời gian UTC để inject đồng hồ giả (FakeClock) khi test TTL.
 class IClock {
 public:
     virtual ~IClock() = default;
+    // Trả về thời gian hiện tại theo chuẩn Unix epoch seconds (UTC).
     virtual std::int64_t nowUnixSeconds() const = 0;
 };
 
