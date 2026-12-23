@@ -1,6 +1,6 @@
 #include "common/share_url.h"
 
-namespace lab02::common {
+namespace secnote::common {
 
 std::string buildShareUrlBase(std::string_view /*base_url*/,
                               std::string_view /*share_id*/,
@@ -26,4 +26,4 @@ std::optional<ShareUrlParts> parseShareUrl(std::string_view /*full_url*/) {
     return std::nullopt;
 }
 
-}  // namespace lab02::common
+}  // namespace secnote::common

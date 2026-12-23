@@ -6,14 +6,14 @@
 #include <string>
 #include <utility>
 
-namespace lab02::client {
+namespace secnote::client {
 
 CliController::CliController(std::string server_url) : server_url_(std::move(server_url)) {}
 
 void CliController::printUsage() const {
     std::cout
-        << "Lab02 Secure Note Sharing CLI\n"
-        << "Server URL: " << server_url_ << " (override via LAB02_SERVER_URL)\n\n"
+        << "SecNote — Secure Note Sharing CLI\n"
+        << "Server URL: " << server_url_ << " (override via SECNOTE_SERVER_URL)\n\n"
         << "Commands:\n"
         << "  --help | -h                                        Show this help message\n"
         << "  health                                             Check server health\n\n"
@@ -67,4 +67,4 @@ int CliController::run(const std::vector<std::string>& args) const {
     return 1;
 }
 
-}  // namespace lab02::client
+}  // namespace secnote::client

@@ -1,6 +1,6 @@
 #include "server/auth/auth_service.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 AuthService::AuthService(Database& db) : db_(db) {}
 
@@ -25,4 +25,4 @@ void AuthService::logout(const std::string& /*token*/) {
     // TODO: Part 1 - revoke token jti if denylist is enabled.
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

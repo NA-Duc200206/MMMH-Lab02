@@ -1,6 +1,6 @@
 #include "server/routes/auth_routes.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 void registerAuthRoutes(HttpRouter& router, AuthService& auth_service) {
     (void)auth_service;
@@ -18,4 +18,4 @@ void registerAuthRoutes(HttpRouter& router, AuthService& auth_service) {
     });
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

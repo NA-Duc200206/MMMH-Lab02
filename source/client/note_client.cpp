@@ -1,6 +1,6 @@
 #include "client/note_client.h"
 
-namespace lab02::client {
+namespace secnote::client {
 
 NoteClient::NoteClient(const ApiClient& api) : api_(api) {}
 
@@ -10,4 +10,4 @@ bool NoteClient::uploadNote(const std::string& /*token*/, const std::string& /*f
     return false;
 }
 
-}  // namespace lab02::client
+}  // namespace secnote::client

@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace lab02::server {
+namespace secnote::server {
 
 struct AuthContext {
     std::string user_id;
@@ -43,4 +43,4 @@ public:
     virtual std::optional<AuthContext> verify(const HttpRequest& request) const = 0;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

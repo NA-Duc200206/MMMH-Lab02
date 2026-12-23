@@ -6,7 +6,7 @@
 #include <optional>
 #include <string>
 
-namespace lab02::client {
+namespace secnote::client {
 
 struct CreateShareOptions {
     std::string note_id;
@@ -43,4 +43,4 @@ private:
     const ApiClient& api_;
 };
 
-}  // namespace lab02::client
+}  // namespace secnote::client

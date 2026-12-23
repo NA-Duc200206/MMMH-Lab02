@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace lab02::server {
+namespace secnote::server {
 
 class ShareCrypto {
 public:
@@ -43,4 +43,4 @@ private:
     std::vector<std::uint8_t> server_link_secret_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

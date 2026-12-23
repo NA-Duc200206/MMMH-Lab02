@@ -4,10 +4,10 @@
 #include "server/http/router.h"
 #include "server/notes/note_service.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 void registerNoteRoutes(HttpRouter& router,
                         NoteService& note_service,
                         const IAuthVerifier& auth_verifier);
 
-}  // namespace lab02::server
+}  // namespace secnote::server

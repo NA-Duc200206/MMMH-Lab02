@@ -1,6 +1,6 @@
 #include "server/notes/note_service.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 NoteService::NoteService(Database& db) : db_(db) {}
 
@@ -25,4 +25,4 @@ std::vector<NoteSummary> NoteService::listNotes(const std::string& /*owner_id*/)
     return {};
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

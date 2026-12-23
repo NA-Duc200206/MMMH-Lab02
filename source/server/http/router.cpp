@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace lab02::server {
+namespace secnote::server {
 
 std::vector<std::string> HttpRouter::splitPath(std::string_view path) {
     std::vector<std::string> segments;
@@ -135,4 +135,4 @@ HttpResponse HttpRouter::dispatch(HttpRequest request) const {
     return HttpResponse::error(404, "NOT_FOUND", "Endpoint not found");
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

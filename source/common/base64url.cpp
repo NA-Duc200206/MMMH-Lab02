@@ -2,7 +2,7 @@
 
 #include <array>
 
-namespace lab02::common {
+namespace secnote::common {
 namespace {
 
 constexpr std::string_view kStdAlphabet =
@@ -142,4 +142,4 @@ std::optional<std::vector<std::uint8_t>> base64Decode(std::string_view input) {
     return decodeImpl(input, false, true);
 }
 
-}  // namespace lab02::common
+}  // namespace secnote::common

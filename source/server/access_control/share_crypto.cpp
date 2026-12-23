@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace lab02::server {
+namespace secnote::server {
 
 ShareCrypto::ShareCrypto(std::vector<std::uint8_t> server_link_secret)
     : server_link_secret_(std::move(server_link_secret)) {
@@ -65,4 +65,4 @@ bool ShareCrypto::verifyHmacSig(std::string_view /*canonical*/,
     return false;
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

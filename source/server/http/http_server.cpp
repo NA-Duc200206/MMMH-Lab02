@@ -8,7 +8,7 @@
 #include <string>
 #include <unordered_map>
 
-namespace lab02::server {
+namespace secnote::server {
 namespace {
 
 struct ConnectionContext {
@@ -129,4 +129,4 @@ void HttpServer::stop() {
     }
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

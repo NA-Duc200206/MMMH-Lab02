@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-namespace lab02::common {
+namespace secnote::common {
 
 struct AesGcmEncrypted {
     std::vector<std::uint8_t> ciphertext;
@@ -28,4 +28,4 @@ std::vector<std::uint8_t> decryptAes256Gcm(const AesGcmEncrypted& encrypted,
                                            std::span<const std::uint8_t> key,
                                            std::span<const std::uint8_t> aad = {});
 
-}  // namespace lab02::common
+}  // namespace secnote::common

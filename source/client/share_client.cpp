@@ -1,6 +1,6 @@
 #include "client/share_client.h"
 
-namespace lab02::client {
+namespace secnote::client {
 
 ShareClient::ShareClient(const ApiClient& api) : api_(api) {}
 
@@ -43,4 +43,4 @@ bool ShareClient::openShareUrl(const std::string& /*full_url*/,
     return false;
 }
 
-}  // namespace lab02::client
+}  // namespace secnote::client

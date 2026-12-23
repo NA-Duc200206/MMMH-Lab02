@@ -3,7 +3,7 @@
 #include <chrono>
 #include <cstdint>
 
-namespace lab02::common {
+namespace secnote::common {
 
 class IClock {
 public:
@@ -19,4 +19,4 @@ public:
     }
 };
 
-}  // namespace lab02::common
+}  // namespace secnote::common

@@ -4,7 +4,7 @@
 
 #include <stdexcept>
 
-namespace lab02::common {
+namespace secnote::common {
 
 DhKeyPair generateX25519KeyPair() {
     throw std::logic_error("TODO: Part 3 - implement X25519 key pair generation");
@@ -23,4 +23,4 @@ void clearKeyBuffer(std::vector<std::uint8_t>& key) {
     }
 }
 
-}  // namespace lab02::common
+}  // namespace secnote::common

@@ -3,7 +3,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace lab02::server {
+namespace secnote::server {
 
 Database::Database(const std::string& path) {
     const int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX;
@@ -115,4 +115,4 @@ void Database::initializeSchema() {
     )SQL");
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

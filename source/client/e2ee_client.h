@@ -4,7 +4,7 @@
 
 #include <string>
 
-namespace lab02::client {
+namespace secnote::client {
 
 // TODO: Part 3 - implement X25519 Diffie-Hellman E2EE sharing workflow.
 class E2eeClient {
@@ -19,4 +19,4 @@ private:
     const ApiClient& api_;
 };
 
-}  // namespace lab02::client
+}  // namespace secnote::client

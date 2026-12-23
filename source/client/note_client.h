@@ -4,7 +4,7 @@
 
 #include <string>
 
-namespace lab02::client {
+namespace secnote::client {
 
 // TODO: Part 2 - implement client-side encrypted note upload/list/download/delete.
 class NoteClient {
@@ -17,4 +17,4 @@ private:
     const ApiClient& api_;
 };
 
-}  // namespace lab02::client
+}  // namespace secnote::client

@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace lab02::server {
+namespace secnote::server {
 
 class NoteService final : public INoteOwnershipChecker {
 public:
@@ -23,4 +23,4 @@ private:
     Database& db_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

@@ -1,6 +1,6 @@
 #include "client/auth_client.h"
 
-namespace lab02::client {
+namespace secnote::client {
 
 AuthClient::AuthClient(const ApiClient& api) : api_(api) {}
 
@@ -49,4 +49,4 @@ bool AuthClient::clearSession(const std::string& /*session_file_path*/) {
     return false;
 }
 
-}  // namespace lab02::client
+}  // namespace secnote::client

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-namespace lab02::server {
+namespace secnote::server {
 
 class HttpServer {
 public:
@@ -31,4 +31,4 @@ private:
     MHD_Daemon* daemon_ = nullptr;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

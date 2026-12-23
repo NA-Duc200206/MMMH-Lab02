@@ -9,7 +9,7 @@
 #include <mutex>
 #include <thread>
 
-namespace lab02::server {
+namespace secnote::server {
 
 class ExpirationSweeper {
 public:
@@ -38,4 +38,4 @@ private:
     std::thread worker_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

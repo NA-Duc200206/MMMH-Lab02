@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-namespace lab02::server {
+namespace secnote::server {
 
 enum class ShareMode {
     LinkKey,
@@ -179,4 +179,4 @@ struct ShareResult {
     }
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

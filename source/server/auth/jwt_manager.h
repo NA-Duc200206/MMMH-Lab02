@@ -10,7 +10,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace lab02::server {
+namespace secnote::server {
 
 struct JwtClaims {
     std::string sub;
@@ -43,4 +43,4 @@ private:
     std::unordered_set<std::string> revoked_jtis_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

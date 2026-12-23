@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace lab02::client {
+namespace secnote::client {
 
 struct AuthSession {
     std::string user_id;
@@ -40,4 +40,4 @@ private:
     const ApiClient& api_;
 };
 
-}  // namespace lab02::client
+}  // namespace secnote::client

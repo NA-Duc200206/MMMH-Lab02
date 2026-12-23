@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-namespace lab02::client {
+namespace secnote::client {
 
 struct ApiResponse {
     long status_code = 0;
@@ -45,4 +45,4 @@ private:
     std::string base_url_;
 };
 
-}  // namespace lab02::client
+}  // namespace secnote::client

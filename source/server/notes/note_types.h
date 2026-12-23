@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-namespace lab02::server {
+namespace secnote::server {
 
 struct NoteSummary {
     std::string note_id;
@@ -20,4 +20,4 @@ public:
     virtual bool deleteNoteById(const std::string& note_id) = 0;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

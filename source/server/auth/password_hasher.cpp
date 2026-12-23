@@ -4,7 +4,7 @@
 
 #include <utility>
 
-namespace lab02::server {
+namespace secnote::server {
 
 PasswordHasher::PasswordHasher(std::string pepper) : pepper_(std::move(pepper)) {}
 
@@ -26,4 +26,4 @@ bool PasswordHasher::verifyPassword(std::string_view /*password*/,
     return false;
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

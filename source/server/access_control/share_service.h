@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace lab02::server {
+namespace secnote::server {
 
 // TODO: Part 4 - Phase 3: implement create/list/meta/access/revoke/purgeExpired & lazy cleanup.
 class ShareService {
@@ -56,4 +56,4 @@ private:
     std::string base_url_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

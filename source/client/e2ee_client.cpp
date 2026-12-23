@@ -1,6 +1,6 @@
 #include "client/e2ee_client.h"
 
-namespace lab02::client {
+namespace secnote::client {
 
 E2eeClient::E2eeClient(const ApiClient& api) : api_(api) {}
 
@@ -12,4 +12,4 @@ bool E2eeClient::shareNoteE2ee(const std::string& /*token*/,
     return false;
 }
 
-}  // namespace lab02::client
+}  // namespace secnote::client

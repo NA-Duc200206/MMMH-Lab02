@@ -4,7 +4,7 @@
 #include <span>
 #include <vector>
 
-namespace lab02::common {
+namespace secnote::common {
 
 struct DhKeyPair {
     std::vector<std::uint8_t> public_key;
@@ -20,4 +20,4 @@ std::vector<std::uint8_t> deriveSessionKey(std::span<const std::uint8_t> my_priv
 
 void clearKeyBuffer(std::vector<std::uint8_t>& key);
 
-}  // namespace lab02::common
+}  // namespace secnote::common

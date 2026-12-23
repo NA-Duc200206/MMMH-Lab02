@@ -1,6 +1,6 @@
 #include "server/routes/note_routes.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 void registerNoteRoutes(HttpRouter& router,
                         NoteService& note_service,
@@ -25,4 +25,4 @@ void registerNoteRoutes(HttpRouter& router,
     });
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

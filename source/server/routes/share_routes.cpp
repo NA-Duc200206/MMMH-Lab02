@@ -1,6 +1,6 @@
 #include "server/routes/share_routes.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 void registerShareRoutes(HttpRouter& router,
                          ShareService& share_service,
@@ -29,4 +29,4 @@ void registerShareRoutes(HttpRouter& router,
     });
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace lab02::server {
+namespace secnote::server {
 
 enum class ConsumeOutcome {
     Consumed,
@@ -41,4 +41,4 @@ private:
     Database& db_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

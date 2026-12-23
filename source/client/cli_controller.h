@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-namespace lab02::client {
+namespace secnote::client {
 
 class CliController {
 public:
@@ -16,4 +16,4 @@ private:
     std::string server_url_;
 };
 
-}  // namespace lab02::client
+}  // namespace secnote::client

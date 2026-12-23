@@ -5,7 +5,7 @@
 #include <mutex>
 #include <string>
 
-namespace lab02::server {
+namespace secnote::server {
 
 class Database {
 public:
@@ -29,4 +29,4 @@ private:
     mutable std::mutex mutex_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

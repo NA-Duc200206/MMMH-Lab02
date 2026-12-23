@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-namespace lab02::common {
+namespace secnote::common {
 
 struct ShareUrlParts {
     std::string scheme;
@@ -33,4 +33,4 @@ std::string stripFragment(std::string_view full_url);
 // Parses a full or base temporary share URL into validated components.
 std::optional<ShareUrlParts> parseShareUrl(std::string_view full_url);
 
-}  // namespace lab02::common
+}  // namespace secnote::common

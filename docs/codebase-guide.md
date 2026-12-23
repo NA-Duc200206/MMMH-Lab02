@@ -24,32 +24,32 @@ ctest --test-dir build --output-on-failure
 
 ### 1.3 Kiểm tra build độc lập `source/` (mô phỏng đóng gói `project_02_source/`)
 ```bash
-cmake -S source -B /tmp/lab02_src_check -DCMAKE_BUILD_TYPE=Debug
-cmake --build /tmp/lab02_src_check -j
-rm -rf /tmp/lab02_src_check
+cmake -S source -B /tmp/secnote_src_check -DCMAKE_BUILD_TYPE=Debug
+cmake --build /tmp/secnote_src_check -j
+rm -rf /tmp/secnote_src_check
 ```
 
 ### 1.4 Chạy server & client thử nghiệm
 ```bash
 # Terminal 1: chạy server
-./build/source/lab02_server
+./build/source/secnote_server
 
 # Terminal 2: chạy client
-./build/source/lab02_client --help
-./build/source/lab02_client health
+./build/source/secnote_client --help
+./build/source/secnote_client health
 ```
 
 ### 1.5 Biến môi trường cấu hình
 | Biến môi trường | Mặc định | Mục đích |
 | :--- | :--- | :--- |
-| `LAB02_HOST` | `127.0.0.1` | Địa chỉ lắng nghe của server. |
-| `LAB02_PORT` | `8080` | Cổng lắng nghe của server. |
-| `LAB02_DB_PATH` | `data/lab02.db` | Đường dẫn file SQLite database. |
-| `LAB02_STORAGE_DIR` | `storage` | Thư mục lưu blob ciphertext trên đĩa. |
-| `LAB02_LINK_SECRET` | Sinh ngẫu nhiên CSPRNG | Khóa bí mật HMAC cho Phần 4 (tối thiểu 32 byte). |
-| `LAB02_AUTH_PEPPER` | *(Phần 1 sẽ đọc)* | Chuỗi pepper phía server ghép vào mật khẩu trước khi băm Argon2id. |
-| `LAB02_JWT_SECRET` | *(Phần 1 sẽ đọc)* | Khóa bí mật ký/xác thực JWT token (tối thiểu 32 byte). |
-| `LAB02_SERVER_URL` | `http://127.0.0.1:8080` | URL server mà CLI client kết nối tới. |
+| `SECNOTE_HOST` | `127.0.0.1` | Địa chỉ lắng nghe của server. |
+| `SECNOTE_PORT` | `8080` | Cổng lắng nghe của server. |
+| `SECNOTE_DB_PATH` | `data/secnote.db` | Đường dẫn file SQLite database. |
+| `SECNOTE_STORAGE_DIR` | `storage` | Thư mục lưu blob ciphertext trên đĩa. |
+| `SECNOTE_LINK_SECRET` | Sinh ngẫu nhiên CSPRNG | Khóa bí mật HMAC cho Phần 4 (tối thiểu 32 byte). |
+| `SECNOTE_AUTH_PEPPER` | *(Phần 1 sẽ đọc)* | Chuỗi pepper phía server ghép vào mật khẩu trước khi băm Argon2id. |
+| `SECNOTE_JWT_SECRET` | *(Phần 1 sẽ đọc)* | Khóa bí mật ký/xác thực JWT token (tối thiểu 32 byte). |
+| `SECNOTE_SERVER_URL` | `http://127.0.0.1:8080` | URL server mà CLI client kết nối tới. |
 
 > Lưu ý IDE: `CMakeLists.txt` đã bật `CMAKE_EXPORT_COMPILE_COMMANDS ON`. Sau khi chạy `cmake -S . -B build`, nếu editor báo thiếu include thì chạy **Restart Language Server** (hoặc Reload Window).
 

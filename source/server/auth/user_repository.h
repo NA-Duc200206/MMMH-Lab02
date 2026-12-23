@@ -6,7 +6,7 @@
 #include <optional>
 #include <string>
 
-namespace lab02::server {
+namespace secnote::server {
 
 // TODO: Part 1 - implement SQLite CRUD for the users table.
 class UserRepository {
@@ -22,4 +22,4 @@ private:
     Database& db_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

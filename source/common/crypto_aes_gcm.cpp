@@ -6,7 +6,7 @@
 #include <limits>
 #include <stdexcept>
 
-namespace lab02::common {
+namespace secnote::common {
 
 std::vector<std::uint8_t> generateRandomBytes(std::size_t length) {
     if (length > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
@@ -37,4 +37,4 @@ std::vector<std::uint8_t> decryptAes256Gcm(const AesGcmEncrypted& /*encrypted*/,
     throw std::logic_error("TODO: Part 2 - implement AES-256-GCM");
 }
 
-}  // namespace lab02::common
+}  // namespace secnote::common

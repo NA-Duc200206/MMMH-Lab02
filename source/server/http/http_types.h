@@ -9,7 +9,7 @@
 #include <string_view>
 #include <unordered_map>
 
-namespace lab02::server {
+namespace secnote::server {
 
 struct HttpRequest {
     std::string method;
@@ -79,4 +79,4 @@ struct HttpResponse {
     }
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

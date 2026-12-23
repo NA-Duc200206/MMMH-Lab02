@@ -3,7 +3,7 @@
 #include <string>
 #include <string_view>
 
-namespace lab02::server {
+namespace secnote::server {
 
 // TODO: Part 1 - implement Argon2id + random salt + server pepper hashing using libsodium.
 class PasswordHasher {
@@ -24,4 +24,4 @@ private:
     std::string pepper_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

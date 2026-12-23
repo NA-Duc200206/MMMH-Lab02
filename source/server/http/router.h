@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-namespace lab02::server {
+namespace secnote::server {
 
 using HttpHandler = std::function<HttpResponse(const HttpRequest&)>;
 
@@ -41,4 +41,4 @@ private:
     std::vector<RouteEntry> routes_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

@@ -6,7 +6,7 @@
 #include <optional>
 #include <string>
 
-namespace lab02::server {
+namespace secnote::server {
 
 // TODO: Part 1 - orchestrate UserRepository, PasswordHasher (Argon2id + salt + pepper),
 // and JwtManager (token issuance, verification, revocation).
@@ -24,4 +24,4 @@ private:
     Database& db_;
 };
 
-}  // namespace lab02::server
+}  // namespace secnote::server

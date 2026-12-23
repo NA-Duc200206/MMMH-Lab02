@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace lab02::server {
+namespace secnote::server {
 
 ShareService::ShareService(ShareRepository& repository,
                            const ShareCrypto& crypto,
@@ -69,4 +69,4 @@ std::size_t ShareService::purgeExpired() {
     return 0;
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

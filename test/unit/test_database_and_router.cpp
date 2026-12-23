@@ -7,10 +7,10 @@
 #include <set>
 #include <string>
 
-using lab02::server::Database;
-using lab02::server::HttpRequest;
-using lab02::server::HttpResponse;
-using lab02::server::HttpRouter;
+using secnote::server::Database;
+using secnote::server::HttpRequest;
+using secnote::server::HttpResponse;
+using secnote::server::HttpRouter;
 
 namespace {
 

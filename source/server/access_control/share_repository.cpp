@@ -1,6 +1,6 @@
 #include "server/access_control/share_repository.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 ShareRepository::ShareRepository(Database& db) : db_(db) {}
 
@@ -47,4 +47,4 @@ std::vector<ShareLinkRecord> ShareRepository::findCandidatesForPurge(std::int64_
     return {};
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

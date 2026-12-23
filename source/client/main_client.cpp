@@ -5,7 +5,7 @@
 #include <vector>
 
 int main(int argc, char* argv[]) {
-    const char* env_url = std::getenv("LAB02_SERVER_URL");
+    const char* env_url = std::getenv("SECNOTE_SERVER_URL");
     const std::string server_url =
         (env_url != nullptr && *env_url != '\0') ? env_url : "http://127.0.0.1:8080";
 
@@ -15,6 +15,6 @@ int main(int argc, char* argv[]) {
         args.emplace_back(argv[i]);
     }
 
-    lab02::client::CliController cli(server_url);
+    secnote::client::CliController cli(server_url);
     return cli.run(args);
 }

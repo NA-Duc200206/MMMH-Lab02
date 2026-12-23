@@ -4,10 +4,10 @@
 #include "server/e2ee/e2ee_service.h"
 #include "server/http/router.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 void registerE2eeRoutes(HttpRouter& router,
                         E2eeService& e2ee_service,
                         const IAuthVerifier& auth_verifier);
 
-}  // namespace lab02::server
+}  // namespace secnote::server

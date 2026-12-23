@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace lab02::common {
+namespace secnote::common {
 
 inline constexpr std::string_view kApiPrefix = "/api/v1";
 inline constexpr std::string_view kDefaultHost = "127.0.0.1";
@@ -20,4 +20,4 @@ inline constexpr std::size_t kAesGcmTagBytes = 16;
 inline constexpr std::size_t kShareIdBytes = 16;
 inline constexpr std::size_t kLinkSecretMinBytes = 32;
 
-}  // namespace lab02::common
+}  // namespace secnote::common

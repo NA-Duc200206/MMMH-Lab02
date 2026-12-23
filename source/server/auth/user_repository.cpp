@@ -1,6 +1,6 @@
 #include "server/auth/user_repository.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 UserRepository::UserRepository(Database& db) : db_(db) {}
 
@@ -25,4 +25,4 @@ bool UserRepository::usernameExists(const std::string& /*username*/) const {
     return false;
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

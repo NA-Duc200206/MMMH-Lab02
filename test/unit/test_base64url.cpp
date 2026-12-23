@@ -6,10 +6,10 @@
 #include <string>
 #include <vector>
 
-using lab02::common::base64Decode;
-using lab02::common::base64Encode;
-using lab02::common::base64UrlDecode;
-using lab02::common::base64UrlEncode;
+using secnote::common::base64Decode;
+using secnote::common::base64Encode;
+using secnote::common::base64UrlDecode;
+using secnote::common::base64UrlEncode;
 
 TEST(Base64UrlTest, RoundTripEmptyAndLengths) {
     const std::vector<std::vector<std::uint8_t>> cases = {

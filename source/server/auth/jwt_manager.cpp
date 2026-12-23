@@ -4,7 +4,7 @@
 
 #include <utility>
 
-namespace lab02::server {
+namespace secnote::server {
 
 JwtManager::JwtManager(std::vector<std::uint8_t> signing_secret, std::int64_t ttl_seconds)
     : signing_secret_(std::move(signing_secret)), ttl_seconds_(ttl_seconds) {}
@@ -39,4 +39,4 @@ bool JwtManager::isRevoked(std::string_view /*jti*/) const {
     return false;
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

@@ -1,6 +1,6 @@
 #include "server/access_control/expiration_sweeper.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 ExpirationSweeper::ExpirationSweeper(ShareService& service, std::chrono::seconds interval)
     : service_(service), interval_(interval.count() > 0 ? interval : std::chrono::seconds(1)) {}
@@ -33,4 +33,4 @@ void ExpirationSweeper::runLoop() {
     // TODO: Part 4 - loop calling service_.purgeExpired() until stop_requested_.
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

@@ -1,6 +1,6 @@
 #include "server/routes/e2ee_routes.h"
 
-namespace lab02::server {
+namespace secnote::server {
 
 void registerE2eeRoutes(HttpRouter& router,
                         E2eeService& e2ee_service,
@@ -29,4 +29,4 @@ void registerE2eeRoutes(HttpRouter& router,
     });
 }
 
-}  // namespace lab02::server
+}  // namespace secnote::server

@@ -6,7 +6,7 @@
 #include <string>
 #include <utility>
 
-namespace lab02::client {
+namespace secnote::client {
 namespace {
 
 std::once_flag g_curl_init_flag;
@@ -125,4 +125,4 @@ ApiResponse ApiClient::request(std::string_view method,
     return response;
 }
 
-}  // namespace lab02::client
+}  // namespace secnote::client
