@@ -8,7 +8,8 @@
 
 namespace lab02::server {
 
-// TODO: Part 1 - implement Argon2id + salt + pepper password hashing and JWT management.
+// TODO: Part 1 - orchestrate UserRepository, PasswordHasher (Argon2id + salt + pepper),
+// and JwtManager (token issuance, verification, revocation).
 class AuthService final : public IAuthVerifier {
 public:
     explicit AuthService(Database& db);

@@ -19,7 +19,8 @@ void CliController::printUsage() const {
         << "  health                                             Check server health\n\n"
         << "  [Part 1 - Auth]\n"
         << "  register <username>                                Register a new account\n"
-        << "  login <username>                                   Login and store JWT\n\n"
+        << "  login <username>                                   Login and store JWT\n"
+        << "  logout                                             Logout and clear session\n\n"
         << "  [Part 2 - Notes]\n"
         << "  upload <file_path>                                 Encrypt & upload a note\n"
         << "  list                                               List your notes\n"
@@ -54,9 +55,9 @@ int CliController::run(const std::vector<std::string>& args) const {
         return (resp.status_code >= 200 && resp.status_code < 300) ? 0 : 1;
     }
 
-    if (cmd == "register" || cmd == "login" || cmd == "upload" || cmd == "list" ||
-        cmd == "download" || cmd == "delete" || cmd == "e2ee-share" || cmd == "share" ||
-        cmd == "shares" || cmd == "revoke" || cmd == "open-url") {
+    if (cmd == "register" || cmd == "login" || cmd == "logout" || cmd == "upload" ||
+        cmd == "list" || cmd == "download" || cmd == "delete" || cmd == "e2ee-share" ||
+        cmd == "share" || cmd == "shares" || cmd == "revoke" || cmd == "open-url") {
         std::cerr << "[INFO] Command '" << cmd << "' is scaffolded and not implemented yet.\n";
         return 2;
     }

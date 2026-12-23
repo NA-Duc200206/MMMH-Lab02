@@ -41,6 +41,9 @@ add_library(lab02_server_lib STATIC
     server/http/router.cpp
     server/http/http_server.cpp
     server/auth/auth_service.cpp
+    server/auth/password_hasher.cpp
+    server/auth/jwt_manager.cpp
+    server/auth/user_repository.cpp
     server/notes/note_service.cpp
     server/e2ee/e2ee_service.cpp
     server/access_control/share_crypto.cpp
@@ -70,6 +73,7 @@ target_compile_options(lab02_server PRIVATE ${LAB02_WARNING_FLAGS})
 # Client core library
 add_library(lab02_client_lib STATIC
     client/api_client.cpp
+    client/auth_client.cpp
     client/note_client.cpp
     client/e2ee_client.cpp
     client/share_client.cpp
