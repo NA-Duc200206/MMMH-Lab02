@@ -11,16 +11,19 @@
 namespace secnote::http {
 namespace {
 
+// Bộ đệm tích lũy dần dữ liệu request body trong vòng đời một kết nối HTTP của libmicrohttpd.
 struct ConnectionContext {
     std::string body;
 };
 
+// Callback của libmicrohttpd thu thập từng cặp header/query vào unordered_map.
 MHD_Result collectHeader(void* cls, enum MHD_ValueKind /*kind*/, const char* key, const char* value) {
     auto* map = static_cast<std::unordered_map<std::string, std::string>*>(cls);
     if (key != nullptr && value != nullptr) (*map)[key] = value;
     return MHD_YES;
 }
 
+// Callback giải phóng bộ đệm ConnectionContext khi một request HTTP kết thúc.
 void cleanupConnection(void* /*cls*/,
                        struct MHD_Connection* /*connection*/,
                        void** con_cls,
@@ -31,6 +34,7 @@ void cleanupConnection(void* /*cls*/,
     }
 }
 
+// Callback chính nhận dữ liệu request từ libmicrohttpd, chuyển sang HttpRouter và trả response.
 MHD_Result handleRequest(void* cls,
                          struct MHD_Connection* connection,
                          const char* url,

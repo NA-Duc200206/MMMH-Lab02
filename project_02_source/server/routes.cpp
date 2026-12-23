@@ -11,6 +11,7 @@
 namespace secnote::server {
 namespace {
 
+// Trích xuất và giải mã trường chuỗi Base64 từ JSON; kiểm tra rỗng và độ dài mong đợi nếu `expected_size > 0`.
 std::optional<std::vector<std::uint8_t>> parseB64Field(const nlohmann::json& body,
                                                        const char* field,
                                                        std::size_t expected_size = 0,
@@ -32,6 +33,7 @@ std::optional<std::vector<std::uint8_t>> parseB64Field(const nlohmann::json& bod
     return decoded;
 }
 
+// Chuyển enum ShareStatus sang chuỗi hoa lưu/trả qua JSON API.
 std::string shareStatusToString(ShareStatus st) {
     switch (st) {
         case ShareStatus::Active: return "ACTIVE";
@@ -42,6 +44,7 @@ std::string shareStatusToString(ShareStatus st) {
     return "ACTIVE";
 }
 
+// Ánh xạ lỗi nghiệp vụ ShareError sang mã trạng thái HTTP (400/401/403/404/410/500) tương ứng.
 http::HttpResponse mapShareError(ShareError err, const std::string& message) {
     switch (err) {
         case ShareError::InvalidInput: return http::HttpResponse::error(400, "INVALID_INPUT", message);
@@ -82,6 +85,7 @@ void registerRoutes(http::HttpRouter& router,
     });
 
     // Part 1 - Auth (nối thật vào AuthService của nhóm)
+    // Đăng ký tài khoản mới qua AuthService (201 thành công, 409 trùng tên, 400 đầu vào sai).
     router.post("/api/v1/auth/register", [&auth, &auth_mu](const http::HttpRequest& req) {
         nlohmann::json body;
         try {
@@ -107,6 +111,7 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::json(201, nlohmann::json{{"ok", true}, {"message", res.message}});
     });
 
+    // Đăng nhập xác thực tài khoản, trả JWT token kèm `kdf_salt_b64` để client dẫn xuất Master Key.
     router.post("/api/v1/auth/login", [&auth, &auth_mu, &db](const http::HttpRequest& req) {
         nlohmann::json body;
         try {
@@ -136,6 +141,7 @@ void registerRoutes(http::HttpRouter& router,
                                                        {"message", res.message}});
     });
 
+    // Đăng xuất và thu hồi JWT token hiện tại thông qua Bearer header.
     router.post("/api/v1/auth/logout", [&auth, &auth_mu](const http::HttpRequest& req) {
         const auto token = req.getBearerToken();
         if (!token.has_value()) {
@@ -153,6 +159,7 @@ void registerRoutes(http::HttpRouter& router,
     });
 
     // Part 2 - Encrypted Notes (Zero-Knowledge server storage)
+    // Tải lên ghi chú đã mã hóa ở client (ciphertext, metadata mã hóa và wrapped_key).
     router.post("/api/v1/notes", [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
         const auto session = verifyBearer(req, auth, auth_mu);
         if (!session.has_value()) {
@@ -199,6 +206,7 @@ void registerRoutes(http::HttpRouter& router,
         }
     });
 
+    // Liệt kê metadata các ghi chú thuộc người dùng đang đăng nhập (kèm trạng thái đang chia sẻ).
     router.get("/api/v1/notes", [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
         const auto session = verifyBearer(req, auth, auth_mu);
         if (!session.has_value()) {
@@ -223,6 +231,7 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::json(200, nlohmann::json{{"ok", true}, {"notes", items}});
     });
 
+    // Lấy toàn bộ dữ liệu mã hóa và wrapped_key của một ghi chú theo `note_id` (chỉ chủ sở hữu).
     router.get("/api/v1/notes/:note_id",
                [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
                    const auto session = verifyBearer(req, auth, auth_mu);
@@ -256,6 +265,7 @@ void registerRoutes(http::HttpRouter& router,
                        });
                });
 
+    // Xóa ghi chú của chủ sở hữu khỏi DB (cascade sang share_links) và file ciphertext trên đĩa.
     router.del("/api/v1/notes/:note_id",
                [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
                    const auto session = verifyBearer(req, auth, auth_mu);
@@ -292,6 +302,7 @@ void registerRoutes(http::HttpRouter& router,
     });
 
     // Part 4 - Time-sensitive Zero-Knowledge Share URLs
+    // Tạo liên kết chia sẻ tạm thời mới (TTL, max_views, require_auth) và trả `share_url_base` chưa gồm #k=.
     router.post("/api/v1/shares", [&auth, &auth_mu, &share_service](const http::HttpRequest& req) {
         const auto session = verifyBearer(req, auth, auth_mu);
         if (!session.has_value()) {
@@ -344,6 +355,7 @@ void registerRoutes(http::HttpRouter& router,
             });
     });
 
+    // Liệt kê toàn bộ liên kết chia sẻ do người dùng đang đăng nhập tạo.
     router.get("/api/v1/shares", [&auth, &auth_mu, &share_service](const http::HttpRequest& req) {
         const auto session = verifyBearer(req, auth, auth_mu);
         if (!session.has_value()) {
@@ -369,6 +381,7 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::json(200, nlohmann::json{{"ok", true}, {"shares", items}});
     });
 
+    // Truy cập liên kết chia sẻ: kiểm tra quyền/hạn/lượt xem nguyên tử và trả blob ciphertext (không có wrapped_key).
     router.get("/api/v1/shares/:share_id",
                [&auth, &auth_mu, &share_service](const http::HttpRequest& req) {
                    const auto it = req.path_params.find("share_id");
@@ -399,6 +412,7 @@ void registerRoutes(http::HttpRouter& router,
                    return http::HttpResponse::json(200, payload);
                });
 
+    // Thu hồi liên kết chia sẻ theo `share_id` hoặc tất cả liên kết ACTIVE theo `note_id` của chủ sở hữu.
     router.del("/api/v1/shares/:share_id",
                [&auth, &auth_mu, &share_service](const http::HttpRequest& req) {
                    const auto session = verifyBearer(req, auth, auth_mu);
@@ -420,6 +434,7 @@ void registerRoutes(http::HttpRouter& router,
                });
 }
 
+// Chuyển enum ShareStatus sang chuỗi hoa lưu/trả qua JSON API.
 std::string shareStatusToString(ShareStatus st) {
     switch (st) {
         case ShareStatus::Active: return "ACTIVE";
@@ -430,6 +445,7 @@ std::string shareStatusToString(ShareStatus st) {
     return "ACTIVE";
 }
 
+// Ánh xạ lỗi nghiệp vụ ShareError sang mã trạng thái HTTP (400/401/403/404/410/500) tương ứng.
 http::HttpResponse mapShareError(ShareError err, const std::string& message) {
     switch (err) {
         case ShareError::InvalidInput: return http::HttpResponse::error(400, "INVALID_INPUT", message);

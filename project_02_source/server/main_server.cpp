@@ -20,8 +20,10 @@ namespace {
 
 std::atomic<bool> g_shutdown_requested{false};
 
+// Đặt cờ yêu cầu tắt server an toàn khi nhận tín hiệu SIGINT hoặc SIGTERM.
 void handleSignal(int /*signum*/) { g_shutdown_requested.store(true); }
 
+// Đọc biến môi trường `name`; trả `fallback` nếu biến chưa đặt hoặc rỗng.
 std::string getEnvOrDefault(const char* name, const std::string& fallback) {
     const char* val = std::getenv(name);
     return (val != nullptr && *val != '\0') ? std::string(val) : fallback;
@@ -29,6 +31,7 @@ std::string getEnvOrDefault(const char* name, const std::string& fallback) {
 
 }  // namespace
 
+// Điểm khởi chạy SecNote server: nạp khóa/DB, khởi tạo Auth/NoteStore/ShareService, đăng ký routes và chạy HTTP server.
 int main() {
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);

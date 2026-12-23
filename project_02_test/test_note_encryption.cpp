@@ -32,16 +32,19 @@ using secnote::server::registerRoutes;
 
 namespace {
 
+// Chuyển chuỗi UTF-8 sang vector byte.
 std::vector<std::uint8_t> toBytes(const std::string& s) {
     return std::vector<std::uint8_t>(s.begin(), s.end());
 }
 
+// Đọc toàn bộ nội dung nhị phân của file tại `path`.
 std::vector<std::uint8_t> readAllBytes(const std::filesystem::path& path) {
     std::ifstream ifs(path, std::ios::binary);
     return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(ifs)),
                                      std::istreambuf_iterator<char>());
 }
 
+// Ghi đè toàn bộ mảng byte ra file tại `path` (tự tạo thư mục cha).
 void writeAllBytes(const std::filesystem::path& path, const std::vector<std::uint8_t>& data) {
     std::filesystem::create_directories(path.parent_path());
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
@@ -51,12 +54,14 @@ void writeAllBytes(const std::filesystem::path& path, const std::vector<std::uin
     }
 }
 
+// Kiểm tra chuỗi plaintext `needle` có xuất hiện nguyên vẹn trong mảng byte `haystack` hay không.
 bool containsSubsequence(const std::vector<std::uint8_t>& haystack, const std::string& needle) {
     if (needle.empty()) return false;
     return std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end()) !=
            haystack.end();
 }
 
+// Guard RAII tạo thư mục tạm riêng cho mỗi test và tự động xóa sạch khi kết thúc test.
 struct TempDirGuard {
     std::filesystem::path path;
     explicit TempDirGuard(const std::string& name)
@@ -70,6 +75,7 @@ struct TempDirGuard {
     }
 };
 
+// Môi trường test tích hợp gồm DB tạm, kho file mã hóa, AuthService, NoteStore, ShareService và HttpRouter.
 struct TestEnv {
     TempDirGuard dir;
     PasswordHasher hasher;
@@ -111,6 +117,7 @@ struct TestEnv {
     }
 };
 
+// Tách note_id đứng sau khoảng trắng cuối cùng trong thông điệp upload.
 std::string extractIdAfterColon(const std::string& message) {
     const auto pos = message.rfind(' ');
     if (pos == std::string::npos) return {};
@@ -119,6 +126,7 @@ std::string extractIdAfterColon(const std::string& message) {
 
 }  // namespace
 
+// Kiểm tra encode/decode Base64 và Base64URL khứ hồi, đồng thời từ chối chuỗi sai định dạng.
 TEST(CryptoUtilsTest, Base64AndBase64UrlRoundTripAndRejectInvalid) {
     const std::vector<std::uint8_t> raw = {0x00, 0xfb, 0xff, 0x3e, 0x3f, 0x80, 0x41};
     const std::string b64 = crypto::toBase64(raw);
@@ -138,6 +146,7 @@ TEST(CryptoUtilsTest, Base64AndBase64UrlRoundTripAndRejectInvalid) {
     EXPECT_FALSE(crypto::fromBase64Url("valid$$$").has_value());
 }
 
+// Kiểm tra dẫn xuất Master Key bằng Argon2id có tính tất định và nhạy với mật khẩu/salt.
 TEST(CryptoUtilsTest, DeriveMasterKeyDeterministicAndSensitive) {
     const auto salt1 = crypto::randomBytes(crypto::kKdfSaltBytes);
     const auto salt2 = crypto::randomBytes(crypto::kKdfSaltBytes);
@@ -154,6 +163,7 @@ TEST(CryptoUtilsTest, DeriveMasterKeyDeterministicAndSensitive) {
     EXPECT_THROW(crypto::deriveMasterKey("pass", {1, 2, 3}, true), std::invalid_argument);
 }
 
+// Kiểm tra mã hóa/giải mã AES-256-GCM với dữ liệu rỗng, UTF-8 tiếng Việt, nhị phân 64KB và pack/unpack.
 TEST(CryptoUtilsTest, Aes256GcmRoundTripEmptyUtf8AndBinary) {
     const auto key = crypto::randomBytes(crypto::kAes256KeyBytes);
     const auto aad = toBytes("note-meta-v1");
@@ -179,6 +189,7 @@ TEST(CryptoUtilsTest, Aes256GcmRoundTripEmptyUtf8AndBinary) {
     EXPECT_FALSE(crypto::unpackAesGcm({1, 2, 3}).has_value());
 }
 
+// Kiểm tra AES-256-GCM từ chối khi sửa 1 bit ở ciphertext, IV, tag, AAD hoặc dùng sai khóa.
 TEST(CryptoUtilsTest, Aes256GcmRejectsAnyTampering) {
     const auto key = crypto::randomBytes(crypto::kAes256KeyBytes);
     const auto wrong_key = crypto::randomBytes(crypto::kAes256KeyBytes);
@@ -201,6 +212,7 @@ TEST(CryptoUtilsTest, Aes256GcmRejectsAnyTampering) {
     EXPECT_FALSE(crypto::aes256GcmDecrypt(enc, wrong_key, aad).has_value());
 }
 
+// Kiểm tra API /api/v1/notes bắt buộc xác thực, lưu Zero-Knowledge trên đĩa/DB và cô lập giữa 2 người dùng.
 TEST(NotesApiTest, RequiresAuthAndIsolatesCrossUserAccess) {
     TestEnv env("secnote_notes_api_isolation");
     const std::string alice_token = env.registerAndLogin("alice_01", "StrongPass9");
@@ -287,6 +299,7 @@ TEST(NotesApiTest, RequiresAuthAndIsolatesCrossUserAccess) {
     EXPECT_FALSE(env.note_store.noteExists(note_id));
 }
 
+// Kiểm tra luồng HTTP thật end-to-end: đăng ký, đăng nhập, upload/list/download/remove và đăng xuất.
 TEST(NotesEndToEndTest, LiveHttpClientUploadListDownloadAndRemove) {
     constexpr std::uint16_t kPort = 18088;
     const std::string base_url = "http://127.0.0.1:" + std::to_string(kPort);

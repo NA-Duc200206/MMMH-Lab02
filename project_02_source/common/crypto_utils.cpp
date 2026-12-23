@@ -14,6 +14,7 @@
 namespace secnote::crypto {
 namespace {
 
+// Khởi tạo thư viện libsodium đúng một lần theo cơ chế thread-safe.
 void ensureSodiumInitialized() {
     static std::once_flag init_flag;
     static bool ok = false;
@@ -23,6 +24,7 @@ void ensureSodiumInitialized() {
     }
 }
 
+// Hàm nội bộ mã hóa mảng byte sang Base64 theo biến thể `variant` của libsodium.
 std::string encodeBase64Impl(const std::vector<std::uint8_t>& data, int variant) {
     ensureSodiumInitialized();
     if (data.empty()) return {};
@@ -34,6 +36,7 @@ std::string encodeBase64Impl(const std::vector<std::uint8_t>& data, int variant)
     return out;
 }
 
+// Hàm nội bộ giải mã Base64 theo biến thể `variant`; từ chối nếu còn ký tự không hợp lệ ở cuối.
 std::optional<std::vector<std::uint8_t>> decodeBase64Impl(std::string_view encoded, int variant) {
     ensureSodiumInitialized();
     if (encoded.empty()) return std::vector<std::uint8_t>{};

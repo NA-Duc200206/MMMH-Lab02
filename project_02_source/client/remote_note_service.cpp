@@ -15,6 +15,7 @@
 namespace secnote::client {
 namespace {
 
+// Guard RAII tự động xóa sạch khóa nhạy cảm khỏi bộ nhớ khi ra khỏi phạm vi.
 struct KeyWiper {
     std::vector<std::uint8_t>& key;
     ~KeyWiper() {
@@ -25,6 +26,7 @@ struct KeyWiper {
     }
 };
 
+// Trích thông điệp lỗi dễ đọc từ ApiResponse (lỗi mạng hoặc JSON `error.message`/`message`).
 std::string extractErrorMessage(const http::ApiResponse& resp) {
     if (!resp.transportOk()) {
         return "Không kết nối được tới server: " + resp.error_message;
@@ -43,6 +45,7 @@ std::string extractErrorMessage(const http::ApiResponse& resp) {
     return "Lỗi HTTP " + std::to_string(resp.status_code);
 }
 
+// Đọc trường `message` từ JSON response; trả `fallback` nếu không có hoặc parse lỗi.
 std::string extractMessage(const http::ApiResponse& resp, const std::string& fallback) {
     try {
         const auto j = nlohmann::json::parse(resp.body);
@@ -54,6 +57,7 @@ std::string extractMessage(const http::ApiResponse& resp, const std::string& fal
     return fallback;
 }
 
+// Đọc toàn bộ file nhị phân tại `path` thành mảng byte; trả std::nullopt nếu lỗi mở/đọc.
 std::optional<std::vector<std::uint8_t>> readBinaryFile(const std::string& path) {
     std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs.is_open()) return std::nullopt;
@@ -68,6 +72,7 @@ std::optional<std::vector<std::uint8_t>> readBinaryFile(const std::string& path)
     return data;
 }
 
+// Ghi mảng byte ra file nhị phân `out_path` (tự tạo thư mục cha nếu chưa tồn tại).
 bool writeBinaryFile(const std::string& out_path, const std::vector<std::uint8_t>& data) {
     const std::filesystem::path p(out_path);
     if (p.has_parent_path()) {
@@ -85,12 +90,14 @@ bool writeBinaryFile(const std::string& out_path, const std::vector<std::uint8_t
     return ofs.good();
 }
 
+// Đọc và giải mã một trường chuỗi Base64 bắt buộc trong JSON; trả std::nullopt nếu thiếu hoặc sai.
 std::optional<std::vector<std::uint8_t>> decodeRequiredB64(const nlohmann::json& j,
                                                            const char* field) {
     if (!j.contains(field) || !j.at(field).is_string()) return std::nullopt;
     return crypto::fromBase64(j.at(field).get<std::string>());
 }
 
+// Giải mã khóa riêng của ghi chú (`wrapped_key_b64`) bằng `master_key` qua AES-256-GCM.
 std::optional<std::vector<std::uint8_t>> unwrapNoteKey(
     const nlohmann::json& j,
     const std::vector<std::uint8_t>& master_key) {

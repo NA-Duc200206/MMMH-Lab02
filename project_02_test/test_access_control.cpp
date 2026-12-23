@@ -29,16 +29,19 @@ using secnote::http::HttpServer;
 
 namespace {
 
+// Chuyển chuỗi UTF-8 sang vector byte.
 std::vector<std::uint8_t> toBytes(const std::string& s) {
     return std::vector<std::uint8_t>(s.begin(), s.end());
 }
 
+// Đọc toàn bộ nội dung nhị phân của file tại `path`.
 std::vector<std::uint8_t> readAllBytes(const std::filesystem::path& path) {
     std::ifstream ifs(path, std::ios::binary);
     return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(ifs)),
                                      std::istreambuf_iterator<char>());
 }
 
+// Ghi đè toàn bộ mảng byte ra file tại `path` (tự tạo thư mục cha).
 void writeAllBytes(const std::filesystem::path& path, const std::vector<std::uint8_t>& data) {
     std::filesystem::create_directories(path.parent_path());
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
@@ -48,6 +51,7 @@ void writeAllBytes(const std::filesystem::path& path, const std::vector<std::uin
     }
 }
 
+// Guard RAII tạo thư mục tạm riêng cho mỗi test và tự động xóa sạch khi kết thúc test.
 struct TempDirGuard {
     std::filesystem::path path;
     explicit TempDirGuard(const std::string& name)
@@ -61,6 +65,7 @@ struct TempDirGuard {
     }
 };
 
+// Môi trường test tích hợp cho ShareService gồm DB tạm, kho file mã hóa, AuthService, NoteStore và HttpRouter.
 struct ShareTestEnv {
     TempDirGuard dir;
     PasswordHasher hasher;
@@ -99,12 +104,14 @@ struct ShareTestEnv {
     }
 };
 
+// Tách phần giá trị đứng sau tiền tố `prefix` trong thông điệp trả về.
 std::string extractValueAfterPrefix(const std::string& message, const std::string& prefix) {
     const auto pos = message.find(prefix);
     if (pos == std::string::npos) return {};
     return message.substr(pos + prefix.size());
 }
 
+// Tạo đối tượng Session giả phục vụ unit test kiểm tra `require_auth`.
 Session makeSession(const std::string& username) {
     Session s;
     s.username = username;
@@ -114,6 +121,7 @@ Session makeSession(const std::string& username) {
 
 }  // namespace
 
+// Kiểm tra ghép URL, gắn/cắt fragment #k=, parse URL hợp lệ và từ chối URL sai định dạng.
 TEST(ShareUrlTest, BuildAppendStripAndParseValidAndMalformedUrls) {
     const std::string base = srv::buildShareUrlBase("http://127.0.0.1:8080/", "abcDEF_123-xyz", 1790000123);
     EXPECT_EQ(base, "http://127.0.0.1:8080/api/v1/shares/abcDEF_123-xyz?exp=1790000123");
@@ -149,6 +157,7 @@ TEST(ShareUrlTest, BuildAppendStripAndParseValidAndMalformedUrls) {
     EXPECT_FALSE(srv::parseShareUrl("http://host/api/v1/shares/id1?exp=10#k=bad+key/").has_value());
 }
 
+// Kiểm tra ràng buộc đầu vào khi tạo share link (TTL, max_views, 404/403) và độ dài/tính duy nhất của share_id 128-bit.
 TEST(ShareServiceTest, CreateValidationAndUnique128BitIds) {
     ShareTestEnv env("secnote_share_create_val");
     const std::string note_id = env.createDummyNote("alice");
@@ -174,6 +183,7 @@ TEST(ShareServiceTest, CreateValidationAndUnique128BitIds) {
     EXPECT_EQ(ids.size(), 10u);
 }
 
+// Kiểm tra lazy expiration: hết hạn TTL sẽ đánh dấu EXPIRED trong DB và trả lỗi GoneExpired (410).
 TEST(ShareServiceTest, TtlExpiryMarksRowExpiredAndReturnsGone) {
     ShareTestEnv env("secnote_share_ttl");
     const std::string note_id = env.createDummyNote("alice");
@@ -192,6 +202,7 @@ TEST(ShareServiceTest, TtlExpiryMarksRowExpiredAndReturnsGone) {
     EXPECT_EQ(list.value->at(0).status, srv::ShareStatus::Expired);
 }
 
+// Kiểm tra giới hạn lượt xem max_views = 1, max_views = 3 và chế độ không giới hạn (0).
 TEST(ShareServiceTest, ViewLimitsAndUnlimitedMode) {
     ShareTestEnv env("secnote_share_views");
     const std::string note_id = env.createDummyNote("alice");
@@ -222,6 +233,7 @@ TEST(ShareServiceTest, ViewLimitsAndUnlimitedMode) {
     }
 }
 
+// Kiểm tra race condition: 10 luồng truy cập đồng thời link max_views = 1 chỉ đúng 1 luồng thành công.
 TEST(ShareServiceTest, ConcurrentAccessRespectsMaxViewsAtomically) {
     ShareTestEnv env("secnote_share_race");
     const std::string note_id = env.createDummyNote("alice");
@@ -247,6 +259,7 @@ TEST(ShareServiceTest, ConcurrentAccessRespectsMaxViewsAtomically) {
     EXPECT_EQ(exhausted.load(), 9);
 }
 
+// Kiểm tra require_auth (401 không trừ lượt), thu hồi theo share_id/note_id (403 nếu không phải chủ) và cleanupExpired.
 TEST(ShareServiceTest, RequireAuthRevokeAndCleanupExpired) {
     ShareTestEnv env("secnote_share_auth_revoke");
     const std::string note_id = env.createDummyNote("alice");
@@ -288,6 +301,7 @@ TEST(ShareServiceTest, RequireAuthRevokeAndCleanupExpired) {
     EXPECT_EQ(remaining.value->at(0).share_id, s_active.value->share_id);
 }
 
+// Kiểm tra luồng HTTP thật end-to-end: chia sẻ Zero-Knowledge, mở link khách, sửa khóa #k=, require_auth và thu hồi.
 TEST(ShareEndToEndTest, ZeroKnowledgeHttpShareOpenRequireAuthRevokeAndTamperedKey) {
     constexpr std::uint16_t kPort = 18089;
     const std::string base_url = "http://127.0.0.1:" + std::to_string(kPort);

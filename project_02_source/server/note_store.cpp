@@ -10,6 +10,7 @@
 namespace secnote::server {
 namespace {
 
+// Guard RAII tự động gọi sqlite3_finalize cho sqlite3_stmt khi ra khỏi phạm vi.
 struct StmtGuard {
     sqlite3_stmt* stmt = nullptr;
     ~StmtGuard() {
@@ -17,6 +18,7 @@ struct StmtGuard {
     }
 };
 
+// Đọc cột TEXT thứ `col` của câu lệnh SQLite thành std::string.
 std::string readTextColumn(sqlite3_stmt* stmt, int col) {
     const auto* ptr = sqlite3_column_text(stmt, col);
     const int len = sqlite3_column_bytes(stmt, col);

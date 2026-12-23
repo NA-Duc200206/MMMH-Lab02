@@ -11,6 +11,7 @@
 namespace secnote::server {
 namespace {
 
+// Guard RAII tự động gọi sqlite3_finalize cho sqlite3_stmt khi ra khỏi phạm vi.
 struct StmtGuard {
     sqlite3_stmt* stmt = nullptr;
     ~StmtGuard() {
@@ -18,6 +19,7 @@ struct StmtGuard {
     }
 };
 
+// Đọc cột TEXT thứ `col` của câu lệnh SQLite thành std::string.
 std::string readTextColumn(sqlite3_stmt* stmt, int col) {
     const auto* ptr = sqlite3_column_text(stmt, col);
     const int len = sqlite3_column_bytes(stmt, col);
@@ -25,6 +27,7 @@ std::string readTextColumn(sqlite3_stmt* stmt, int col) {
     return std::string(reinterpret_cast<const char*>(ptr), static_cast<std::size_t>(len));
 }
 
+// Chuyển chuỗi trạng thái lưu trong DB sang enum ShareStatus.
 ShareStatus parseStatus(const std::string& s) {
     if (s == "EXPIRED") return ShareStatus::Expired;
     if (s == "EXHAUSTED") return ShareStatus::Exhausted;
@@ -32,6 +35,7 @@ ShareStatus parseStatus(const std::string& s) {
     return ShareStatus::Active;
 }
 
+// Kiểm tra share_id/note_id chỉ gồm ký tự URL-safe [A-Za-z0-9_-] và dài 1..64.
 bool isValidShareIdChars(std::string_view id) {
     if (id.empty() || id.size() > 64) return false;
     for (unsigned char ch : id) {
@@ -40,6 +44,7 @@ bool isValidShareIdChars(std::string_view id) {
     return true;
 }
 
+// Parse chuỗi số nguyên dương dạng int64 (chặn ký tự lạ và tràn số).
 std::optional<std::int64_t> parsePositiveInt64(std::string_view text) {
     if (text.empty()) return std::nullopt;
     std::int64_t val = 0;
@@ -54,12 +59,14 @@ std::optional<std::int64_t> parsePositiveInt64(std::string_view text) {
     return val > 0 ? std::optional<std::int64_t>(val) : std::nullopt;
 }
 
+// Parse và kiểm tra cổng mạng TCP hợp lệ trong khoảng 1..65535.
 std::optional<std::uint16_t> parsePort(std::string_view text) {
     const auto val = parsePositiveInt64(text);
     if (!val.has_value() || *val > 65535) return std::nullopt;
     return static_cast<std::uint16_t>(*val);
 }
 
+// Tìm và parse tham số truy vấn `exp=<unix_seconds>` từ chuỗi query của URL.
 std::optional<std::int64_t> extractExpQuery(std::string_view query) {
     std::size_t pos = 0;
     while (pos < query.size()) {
@@ -76,6 +83,7 @@ std::optional<std::int64_t> extractExpQuery(std::string_view query) {
     return std::nullopt;
 }
 
+// Cập nhật trạng thái một dòng `share_links` (tùy chọn ghi thêm `revoked_at` khi thu hồi).
 void markShareStatus(sqlite3* db,
                      const std::string& share_id,
                      const char* status,

@@ -26,6 +26,7 @@ using secnote::server::verifyBearer;
 
 namespace {
 
+// Liệt kê tên toàn bộ bảng hiện có trong cơ sở dữ liệu SQLite.
 std::set<std::string> listTables(ServerDb& db) {
     std::set<std::string> tables;
     sqlite3_stmt* stmt = nullptr;
@@ -42,6 +43,7 @@ std::set<std::string> listTables(ServerDb& db) {
 
 }  // namespace
 
+// Kiểm tra schema khởi tạo đủ các bảng user_kdf_salts, notes, e2ee_public_keys, e2ee_shares, share_links.
 TEST(ServerDbTest, InitializesNoteE2eeAndShareTables) {
     ServerDb db(":memory:");
     db.initializeSchema();
@@ -53,6 +55,7 @@ TEST(ServerDbTest, InitializesNoteE2eeAndShareTables) {
     EXPECT_EQ(tables.count("share_links"), 1u);
 }
 
+// Kiểm tra HttpRouter tách đúng path param, query param và trả 404 khi không khớp route.
 TEST(HttpRouterTest, DispatchesParamsQueryAndNotFound) {
     HttpRouter router;
     router.get("/api/v1/shares/:share_id", [](const HttpRequest& req) {
@@ -79,6 +82,7 @@ TEST(HttpRouterTest, DispatchesParamsQueryAndNotFound) {
     EXPECT_EQ(router.dispatch(miss).status, 404);
 }
 
+// Kiểm tra tích hợp đăng ký, đăng nhập (kèm kdf_salt_b64), xác thực Bearer token và đăng xuất qua AuthService thật.
 TEST(AuthRoutesIntegrationTest, RegisterLoginVerifyAndLogoutWithRealAuthService) {
     PasswordHasher hasher("test-pepper-at-least-16-bytes!", PasswordHasher::Cost::Low);
     TokenService tokens("test-jwt-secret-must-be-at-least-32-bytes!!", 3600);
