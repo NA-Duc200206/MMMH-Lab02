@@ -1,8 +1,9 @@
 # Module Client-Server HTTP & khung ShareService dùng chung với module auth.
-# Cần: SQLite3, nlohmann_json, libmicrohttpd, libcurl
+# Cần: OpenSSL, SQLite3, nlohmann_json, libmicrohttpd, libcurl
 
 if(NOT TARGET secnote_net)
     find_package(Threads REQUIRED)
+    find_package(OpenSSL REQUIRED)
     find_package(SQLite3 REQUIRED)
     find_package(nlohmann_json REQUIRED)
     find_package(PkgConfig REQUIRED)
@@ -18,8 +19,10 @@ if(NOT TARGET secnote_net)
     set(SRC_ROOT ${CMAKE_CURRENT_LIST_DIR}/..)
 
     add_library(secnote_net STATIC
+        ${SRC_ROOT}/common/crypto_utils.cpp
         ${SRC_ROOT}/server/http_server.cpp
         ${SRC_ROOT}/server/server_db.cpp
+        ${SRC_ROOT}/server/note_store.cpp
         ${SRC_ROOT}/server/routes.cpp
         ${SRC_ROOT}/server/share_service.cpp
         ${SRC_ROOT}/client/api_client.cpp
@@ -33,6 +36,7 @@ if(NOT TARGET secnote_net)
     target_compile_features(secnote_net PUBLIC cxx_std_17)
     target_link_libraries(secnote_net PUBLIC
         auth
+        OpenSSL::Crypto
         ${SECNOTE_SQLITE_TARGET}
         nlohmann_json::nlohmann_json
         PkgConfig::MICROHTTPD

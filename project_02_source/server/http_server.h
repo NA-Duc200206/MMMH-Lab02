@@ -12,8 +12,10 @@
 #include <unordered_map>
 #include <vector>
 
+// Không gian tên chứa tầng HTTP dùng chung (request/response, bộ định tuyến và HTTP server dựa trên libmicrohttpd).
 namespace secnote::http {
 
+// Biểu diễn một yêu cầu HTTP đã parse gồm phương thức, đường dẫn, query, header, path_params và body.
 struct HttpRequest {
     std::string method;
     std::string path;
@@ -51,11 +53,13 @@ struct HttpRequest {
     }
 };
 
+// Biểu diễn phản hồi HTTP gồm mã trạng thái, header và nội dung body trả về cho client.
 struct HttpResponse {
     int status = 200;
     std::unordered_map<std::string, std::string> headers;
     std::string body;
 
+    // Tạo HTTP response dạng JSON với Content-Type application/json; charset=utf-8.
     static HttpResponse json(int status_code, const nlohmann::json& payload) {
         HttpResponse resp;
         resp.status = status_code;
@@ -64,6 +68,7 @@ struct HttpResponse {
         return resp;
     }
 
+    // Tạo HTTP response lỗi chuẩn hóa dạng `{"error": {"code": ..., "message": ...}}`.
     static HttpResponse error(int status_code,
                               std::string_view code,
                               std::string_view message) {
@@ -72,20 +77,30 @@ struct HttpResponse {
     }
 };
 
+// Kiểu hàm xử lý một route HTTP: nhận HttpRequest và trả HttpResponse.
 using HttpHandler = std::function<HttpResponse(const HttpRequest&)>;
 
+// Bộ định tuyến ánh xạ (HTTP method, đường dẫn mẫu có `:param`) tới hàm xử lý tương ứng.
 class HttpRouter {
 public:
+    // Đăng ký route mới cho HTTP `method` và đường dẫn mẫu `pattern` (hỗ trợ tham số `:name`).
     void addRoute(std::string method, std::string pattern, HttpHandler handler);
+    // Đăng ký route xử lý yêu cầu GET.
     void get(std::string pattern, HttpHandler handler);
+    // Đăng ký route xử lý yêu cầu POST.
     void post(std::string pattern, HttpHandler handler);
+    // Đăng ký route xử lý yêu cầu PUT.
     void put(std::string pattern, HttpHandler handler);
+    // Đăng ký route xử lý yêu cầu DELETE.
     void del(std::string pattern, HttpHandler handler);
 
+    // Khớp request với route phù hợp (ưu tiên route tĩnh trước route có `:param`), trả 404 nếu không tìm thấy.
     HttpResponse dispatch(HttpRequest request) const;
+    // Tách chuỗi query string `?a=1&b=2` thành bản đồ key -> value.
     static std::unordered_map<std::string, std::string> parseQueryString(std::string_view query);
 
 private:
+    // Một bản ghi route đã tách segment sẵn để tăng tốc khớp đường dẫn.
     struct RouteEntry {
         std::string method;
         std::string pattern;
@@ -94,7 +109,9 @@ private:
         HttpHandler handler;
     };
 
+    // Tách đường dẫn URL thành danh sách segment phân cách bởi '/'.
     static std::vector<std::string> splitPath(std::string_view path);
+    // So khớp từng segment giữa mẫu route và URL thực tế, trích xuất giá trị `:param` vào `params_out`.
     static bool matchSegments(const std::vector<std::string>& pattern_segments,
                               const std::vector<std::string>& path_segments,
                               std::unordered_map<std::string, std::string>& params_out);
@@ -102,16 +119,22 @@ private:
     std::vector<RouteEntry> routes_;
 };
 
+// Vòng đời HTTP server lắng nghe trên `host:port` bằng libmicrohttpd và chuyển request cho HttpRouter.
 class HttpServer {
 public:
+    // Khởi tạo HTTP server dựa trên libmicrohttpd gắn với địa chỉ `host:port` và bộ định tuyến `router`.
     HttpServer(std::string host, std::uint16_t port, const HttpRouter& router);
+    // Tự động dừng server nếu vẫn đang chạy khi hủy đối tượng.
     ~HttpServer();
 
     HttpServer(const HttpServer&) = delete;
     HttpServer& operator=(const HttpServer&) = delete;
 
+    // Bắt đầu lắng nghe kết nối HTTP trên luồng nền; trả false nếu bind/start thất bại.
     bool start();
+    // Dừng daemon libmicrohttpd và giải phóng socket.
     void stop();
+    // Kiểm tra server có đang chạy hay không.
     bool isRunning() const { return daemon_ != nullptr; }
 
 private:

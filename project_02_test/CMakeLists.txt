@@ -30,3 +30,13 @@ add_executable(test_server_http test_server_http.cpp)
 target_link_libraries(test_server_http PRIVATE secnote_net auth GTest::gtest_main Threads::Threads)
 target_compile_options(test_server_http PRIVATE -Wall -Wextra)
 gtest_discover_tests(test_server_http)
+
+add_executable(test_note_encryption test_note_encryption.cpp)
+target_link_libraries(test_note_encryption PRIVATE secnote_net auth GTest::gtest_main Threads::Threads)
+target_compile_options(test_note_encryption PRIVATE -Wall -Wextra)
+gtest_discover_tests(test_note_encryption)
+
+add_executable(test_access_control test_access_control.cpp)
+target_link_libraries(test_access_control PRIVATE secnote_net auth GTest::gtest_main Threads::Threads)
+target_compile_options(test_access_control PRIVATE -Wall -Wextra)
+gtest_discover_tests(test_access_control)
