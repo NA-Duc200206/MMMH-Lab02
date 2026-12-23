@@ -15,7 +15,7 @@ Cấu trúc đã được thu gọn tối đa, giữ nguyên **100% 20 file gố
        ├── /api/v1/auth/*   ──► AuthService (CỦA THẮNG - ĐÃ NỐI THẬT!)
        ├── /api/v1/notes/*  ──► NoteStore (ĐÃ NỐI THẬT!)
        ├── /api/v1/e2ee/*   ──► TODO Phần 3
-       └── /api/v1/shares/* ──► ShareService (TODO Phần 4)
+       └── /api/v1/shares/* ──► ShareService (ĐÃ NỐI THẬT!)
 ```
 
 ---
@@ -60,10 +60,10 @@ ctest --test-dir build-test --output-on-failure
   - [ ] Thay stub `501` của `/api/v1/e2ee/*` trong `server/routes.cpp` (bảng `e2ee_public_keys`, `e2ee_shares`).
   - [ ] Thêm test vào `project_02_test/`.
 
-- **Phần 4 — Kiểm soát thời gian truy cập *(TODO)***
-  - [ ] `project_02_source/server/share_service.cpp` — Cài helper URL (`buildShareUrlBase`, `appendKeyFragment`, `stripFragment`, `parseShareUrl`), sinh `share_id` 128-bit CSPRNG, CRUD `share_links`, atomic `UPDATE` chống race condition `max_views`, lazy cleanup khi hết hạn (`410 Gone`).
-  - [ ] `project_02_source/server/routes.cpp` — Thay stub `501` cho 4 endpoint `/api/v1/shares*`.
-  - [ ] `project_02_source/client/remote_note_service.cpp` — Cài `share`, `openUrl`, `revoke` (ghép/tách `#k=` cục bộ ở client).
-  - [ ] Thêm test hết hạn TTL, hết lượt, race condition, `require_auth`, thu hồi vào `project_02_test/`.
+- **Phần 4 — Kiểm soát thời gian truy cập *(ĐÃ XONG & ĐÃ NỐI HTTP)***
+  - [x] `project_02_source/server/share_service.{h,cpp}` — Cài helper URL (`buildShareUrlBase`, `appendKeyFragment`, `stripFragment`, `parseShareUrl`), sinh `share_id` 128-bit CSPRNG, CRUD `share_links`, atomic `UPDATE` chống race condition `max_views`, lazy cleanup khi hết hạn (`410 Gone`).
+  - [x] `project_02_source/server/routes.cpp` — Nối 4 endpoint `/api/v1/shares*`.
+  - [x] `project_02_source/client/remote_note_service.{h,cpp}` — Cài `share`, `shareWithTtlSeconds`, `openUrl`, `revoke` (ghép/tách `#k=` cục bộ ở client).
+  - [x] Thêm test hết hạn TTL, hết lượt, race condition, `require_auth`, thu hồi vào `project_02_test/test_access_control.cpp`.
 
 > Gợi ý Base64: `libsodium` đã có sẵn `sodium_bin2base64` / `sodium_base642bin` (không cần tự viết lại).

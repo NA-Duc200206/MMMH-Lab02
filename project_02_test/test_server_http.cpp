@@ -91,7 +91,7 @@ TEST(AuthRoutesIntegrationTest, RegisterLoginVerifyAndLogoutWithRealAuthService)
         std::filesystem::temp_directory_path() / "secnote_test_auth_routes_storage";
     std::filesystem::remove_all(temp_dir);
     NoteStore note_store(db, temp_dir);
-    ShareService share_service(db, "http://127.0.0.1:8080");
+    ShareService share_service(db, note_store, "http://127.0.0.1:8080");
 
     HttpRouter router;
     registerRoutes(router, auth, auth_mu, db, note_store, share_service);

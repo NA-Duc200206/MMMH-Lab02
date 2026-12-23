@@ -29,8 +29,12 @@ public:
     Result download(const std::string& id, const std::string& outPath) override;
     Result remove(const std::string& id) override;
 
-    // TODO: Part 4 - Tạo/mở/thu hồi URL tạm thời Zero-Knowledge (#k= ở client).
+    // Tạo/mở/thu hồi URL tạm thời Zero-Knowledge (#k= ở client).
     Result share(const std::string& id, int minutes, int maxViews) override;
+    Result shareWithTtlSeconds(const std::string& id,
+                               std::int64_t ttl_seconds,
+                               int max_views,
+                               bool require_auth = false);
     Result openUrl(const std::string& url, const std::string& outPath) override;
     Result revoke(const std::string& id) override;
 

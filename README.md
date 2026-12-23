@@ -45,5 +45,5 @@ ctest --test-dir build-test --output-on-failure
 - [x] Tầng HTTP Client–Server nối thật với `AuthService` (`secnote_server`, `secnote_client`, `test_server_http.cpp`)
 - [x] Mã hóa AES-256-GCM phía client & API `/api/v1/notes*` (Phần 2)
 - [ ] Mã hóa đầu-cuối X25519 Diffie-Hellman & API `/api/v1/e2ee/*` (Phần 3)
-- [ ] URL chia sẻ tạm thời Zero-Knowledge & API `/api/v1/shares*` (Phần 4)
+- [x] URL chia sẻ tạm thời Zero-Knowledge & API `/api/v1/shares*` (Phần 4)
 - [ ] Báo cáo `project_02_report/main.pdf` & đóng gói nộp bài

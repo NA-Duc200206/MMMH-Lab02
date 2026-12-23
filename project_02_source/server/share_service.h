@@ -1,6 +1,7 @@
 #pragma once
 
 #include "auth_service.h"
+#include "server/note_store.h"
 #include "server/server_db.h"
 
 #include <chrono>
@@ -55,6 +56,7 @@ struct CreateShareOutput {
 struct AccessShareOutput {
     std::string share_id;
     std::string note_id;
+    std::vector<std::uint8_t> encrypted_meta;
     std::vector<std::uint8_t> ciphertext;
     std::vector<std::uint8_t> iv;
     std::vector<std::uint8_t> auth_tag;
@@ -88,7 +90,7 @@ inline std::int64_t nowUnixSeconds() {
     return std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
 }
 
-// TODO: Part 4 - Ghép/tách URL chia sẻ Zero-Knowledge (<base>/api/v1/shares/<id>?exp=...#k=...).
+// Ghép/tách URL chia sẻ Zero-Knowledge (<base>/api/v1/shares/<id>?exp=...#k=...).
 std::string buildShareUrlBase(std::string_view base_url,
                               std::string_view share_id,
                               std::int64_t expires_at);
@@ -96,11 +98,13 @@ std::string appendKeyFragment(std::string_view share_url_base, std::string_view 
 std::string stripFragment(std::string_view full_url);
 std::optional<ShareUrlParts> parseShareUrl(std::string_view full_url);
 
-// TODO: Part 4 - Quản lý URL tạm thời: sinh share_id 128-bit CSPRNG, CRUD `share_links`,
+// Quản lý URL tạm thời: sinh share_id 128-bit CSPRNG, CRUD `share_links`,
 // atomic UPDATE chống race condition max_views và lazy cleanup khi hết hạn (410 Gone).
 class ShareService {
 public:
-    ShareService(ServerDb& db, std::string base_url);
+    static constexpr std::int64_t kMaxTtlSeconds = 30LL * 24 * 3600;
+
+    ShareService(ServerDb& db, NoteStore& note_store, std::string base_url);
 
     ShareResult<CreateShareOutput> createShare(const std::string& owner_username,
                                                const CreateShareInput& input,
@@ -110,12 +114,13 @@ public:
                                                const std::optional<Session>& session,
                                                std::int64_t now_unix = nowUnixSeconds());
     ShareResult<bool> revokeShare(const std::string& owner_username,
-                                  const std::string& share_id,
+                                  const std::string& share_id_or_note_id,
                                   std::int64_t now_unix = nowUnixSeconds());
     std::size_t cleanupExpired(std::int64_t now_unix = nowUnixSeconds());
 
 private:
     ServerDb& db_;
+    NoteStore& note_store_;
     std::string base_url_;
 };
 

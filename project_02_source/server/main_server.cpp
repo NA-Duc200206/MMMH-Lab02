@@ -55,7 +55,7 @@ int main() {
         server_db.initializeSchema();
         secnote::server::NoteStore note_store(server_db, storage_dir);
         const std::string base_url = "http://" + host + ":" + std::to_string(port);
-        secnote::server::ShareService share_service(server_db, base_url);
+        secnote::server::ShareService share_service(server_db, note_store, base_url);
 
         secnote::http::HttpRouter router;
         secnote::server::registerRoutes(

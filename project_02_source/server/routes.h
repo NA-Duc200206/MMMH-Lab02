@@ -16,7 +16,7 @@ std::optional<Session> verifyBearer(const http::HttpRequest& req,
                                     AuthService& auth,
                                     std::mutex& auth_mu);
 
-// Gắn toàn bộ routes: /health, /auth/*, /notes*, và stub 501 cho /e2ee*, /shares*.
+// Gắn toàn bộ routes: /health, /auth/*, /notes*, /shares*, và stub 501 cho /e2ee*.
 void registerRoutes(http::HttpRouter& router,
                     AuthService& auth,
                     std::mutex& auth_mu,

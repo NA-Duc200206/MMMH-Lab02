@@ -1,6 +1,7 @@
 #include "client/remote_note_service.h"
 
 #include "common/crypto_utils.h"
+#include "server/share_service.h"
 
 #include <nlohmann/json.hpp>
 
@@ -304,16 +305,123 @@ Result RemoteNoteService::remove(const std::string& id) {
     return {true, extractMessage(resp, "Đã xóa ghi chú.")};
 }
 
-Result RemoteNoteService::share(const std::string& /*id*/, int /*minutes*/, int /*maxViews*/) {
-    return {false, "TODO: Part 4 - chưa cài đặt tạo URL chia sẻ tạm thời."};
+Result RemoteNoteService::share(const std::string& id, int minutes, int maxViews) {
+    if (minutes <= 0) {
+        return {false, "Số phút hết hạn phải lớn hơn 0."};
+    }
+    return shareWithTtlSeconds(id, static_cast<std::int64_t>(minutes) * 60, maxViews, false);
 }
 
-Result RemoteNoteService::openUrl(const std::string& /*url*/, const std::string& /*outPath*/) {
-    return {false, "TODO: Part 4 - chưa cài đặt mở URL chia sẻ tạm thời."};
+Result RemoteNoteService::shareWithTtlSeconds(const std::string& id,
+                                              std::int64_t ttl_seconds,
+                                              int max_views,
+                                              bool require_auth) {
+    if (token_.empty() || master_key_.size() != crypto::kAes256KeyBytes) {
+        return {false, "Vui lòng đăng nhập trước khi chia sẻ ghi chú."};
+    }
+    if (ttl_seconds <= 0) {
+        return {false, "Thời gian hết hạn phải lớn hơn 0 giây."};
+    }
+    if (max_views < 0) {
+        return {false, "Số lượt xem tối đa không được âm."};
+    }
+
+    // Lấy wrapped_key của ghi chú để giải mã note_key cục bộ (không bao giờ gửi note_key lên server).
+    const auto note_resp = api_.get("/api/v1/notes/" + id, token_);
+    if (!note_resp.transportOk() || note_resp.status_code != 200) {
+        return {false, extractErrorMessage(note_resp)};
+    }
+
+    std::string key_b64url;
+    try {
+        const auto note_json = nlohmann::json::parse(note_resp.body);
+        auto note_key_opt = unwrapNoteKey(note_json, master_key_);
+        if (!note_key_opt.has_value()) {
+            return {false, "Không giải mã được khóa ghi chú để tạo URL chia sẻ."};
+        }
+        KeyWiper wipe_key{*note_key_opt};
+        key_b64url = crypto::toBase64Url(*note_key_opt);
+    } catch (const nlohmann::json::exception&) {
+        return {false, "Phản hồi ghi chú từ server không hợp lệ."};
+    }
+
+    const nlohmann::json req_body{
+        {"note_id", id},
+        {"ttl_seconds", ttl_seconds},
+        {"max_views", max_views},
+        {"require_auth", require_auth},
+    };
+    const auto share_resp = api_.post("/api/v1/shares", req_body.dump(), token_);
+    if (!share_resp.transportOk() || share_resp.status_code != 201) {
+        if (!key_b64url.empty()) crypto::secureZero(key_b64url.data(), key_b64url.size());
+        return {false, extractErrorMessage(share_resp)};
+    }
+
+    try {
+        const auto j = nlohmann::json::parse(share_resp.body);
+        const std::string base_url = j.at("share_url_base").get<std::string>();
+        const std::string full_url = server::appendKeyFragment(base_url, key_b64url);
+        crypto::secureZero(key_b64url.data(), key_b64url.size());
+        return {true, "URL chia sẻ: " + full_url};
+    } catch (const nlohmann::json::exception&) {
+        if (!key_b64url.empty()) crypto::secureZero(key_b64url.data(), key_b64url.size());
+        return {false, "Phản hồi tạo liên kết chia sẻ không hợp lệ."};
+    }
 }
 
-Result RemoteNoteService::revoke(const std::string& /*id*/) {
-    return {false, "TODO: Part 4 - chưa cài đặt thu hồi URL chia sẻ."};
+Result RemoteNoteService::openUrl(const std::string& url, const std::string& outPath) {
+    const auto parts = server::parseShareUrl(url);
+    if (!parts.has_value() || !parts->key_b64url.has_value()) {
+        return {false, "URL chia sẻ không hợp lệ hoặc thiếu khóa #k=."};
+    }
+
+    auto key_opt = crypto::fromBase64Url(*parts->key_b64url);
+    if (!key_opt.has_value() || key_opt->size() != crypto::kAes256KeyBytes) {
+        return {false, "Khóa #k= trong URL không hợp lệ (cần đúng 32 byte Base64URL)."};
+    }
+    KeyWiper wipe_key{*key_opt};
+
+    // ApiClient cũng tự cắt #fragment; cắt trước ở đây để tường minh nguyên tắc Zero-Knowledge.
+    const std::string clean_url = server::stripFragment(url);
+    const std::optional<std::string> opt_token =
+        token_.empty() ? std::nullopt : std::optional<std::string>(token_);
+    const auto resp = api_.get(clean_url, opt_token);
+    if (!resp.transportOk() || resp.status_code != 200) {
+        return {false, extractErrorMessage(resp)};
+    }
+
+    try {
+        const auto j = nlohmann::json::parse(resp.body);
+        const auto ciphertext = decodeRequiredB64(j, "ciphertext_b64");
+        const auto iv = decodeRequiredB64(j, "iv_b64");
+        const auto auth_tag = decodeRequiredB64(j, "auth_tag_b64");
+        if (!ciphertext || !iv || !auth_tag) {
+            return {false, "Phản hồi server thiếu dữ liệu mã hóa."};
+        }
+
+        const auto plaintext =
+            crypto::aes256GcmDecrypt({*ciphertext, *iv, *auth_tag}, *key_opt);
+        if (!plaintext.has_value()) {
+            return {false, "Giải mã thất bại: sai khóa #k= hoặc dữ liệu đã bị chỉnh sửa."};
+        }
+        if (!writeBinaryFile(outPath, *plaintext)) {
+            return {false, "Không ghi được file đầu ra: " + outPath};
+        }
+        return {true, "Đã mở và giải mã ghi chú: " + outPath};
+    } catch (const nlohmann::json::exception&) {
+        return {false, "Phản hồi JSON từ server không hợp lệ."};
+    }
+}
+
+Result RemoteNoteService::revoke(const std::string& id) {
+    if (token_.empty()) {
+        return {false, "Vui lòng đăng nhập trước khi thu hồi liên kết chia sẻ."};
+    }
+    const auto resp = api_.del("/api/v1/shares/" + id, token_);
+    if (!resp.transportOk() || resp.status_code != 200) {
+        return {false, extractErrorMessage(resp)};
+    }
+    return {true, extractMessage(resp, "Đã thu hồi liên kết chia sẻ.")};
 }
 
 Result RemoteNoteService::shareToUser(const std::string& /*id*/,

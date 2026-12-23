@@ -90,7 +90,7 @@ struct TestEnv {
           auth(users, hasher, tokens),
           db((dir.path / "test.db").string()),
           note_store((db.initializeSchema(), db), dir.path / "storage"),
-          shares(db, base_url) {
+          shares(db, note_store, base_url) {
         registerRoutes(router, auth, auth_mu, db, note_store, shares);
     }
 
