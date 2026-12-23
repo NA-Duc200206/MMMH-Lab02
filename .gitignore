@@ -1,0 +1,19 @@
+# Build directories
+build/
+cmake-build-*/
+
+# Runtime databases and encrypted storage
+*.db
+*.db-wal
+*.db-shm
+storage/
+data/
+
+# Secrets / local config
+.env
+
+# Submission archives
+*.zip
+
+# LaTeX build artifacts
+report/build/

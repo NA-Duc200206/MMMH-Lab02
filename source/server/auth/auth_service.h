@@ -1,0 +1,26 @@
+#pragma once
+
+#include "server/auth/auth_types.h"
+#include "server/db/database.h"
+
+#include <optional>
+#include <string>
+
+namespace lab02::server {
+
+// TODO: Part 1 - implement Argon2id + salt + pepper password hashing and JWT management.
+class AuthService final : public IAuthVerifier {
+public:
+    explicit AuthService(Database& db);
+
+    std::optional<AuthContext> verify(const HttpRequest& request) const override;
+
+    bool registerUser(const std::string& username, const std::string& password);
+    std::optional<std::string> login(const std::string& username, const std::string& password);
+    void logout(const std::string& token);
+
+private:
+    Database& db_;
+};
+
+}  // namespace lab02::server

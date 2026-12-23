@@ -1,0 +1,2 @@
+Lab 02 — Ghi chú mẫu dùng cho kiểm thử mã hóa và chia sẻ tạm thời.
+Nội dung kiểm tra UTF-8 tiếng Việt: Đảm bảo tính bí mật, toàn vẹn và kiểm soát truy cập theo thời gian.
