@@ -47,6 +47,8 @@ rm -rf /tmp/lab02_src_check
 | `LAB02_DB_PATH` | `data/lab02.db` | Đường dẫn file SQLite database. |
 | `LAB02_STORAGE_DIR` | `storage` | Thư mục lưu blob ciphertext trên đĩa. |
 | `LAB02_LINK_SECRET` | Sinh ngẫu nhiên CSPRNG | Khóa bí mật HMAC cho Phần 4 (tối thiểu 32 byte). |
+| `LAB02_AUTH_PEPPER` | *(Phần 1 sẽ đọc)* | Chuỗi pepper phía server ghép vào mật khẩu trước khi băm Argon2id. |
+| `LAB02_JWT_SECRET` | *(Phần 1 sẽ đọc)* | Khóa bí mật ký/xác thực JWT token (tối thiểu 32 byte). |
 | `LAB02_SERVER_URL` | `http://127.0.0.1:8080` | URL server mà CLI client kết nối tới. |
 
 > Lưu ý IDE: `CMakeLists.txt` đã bật `CMAKE_EXPORT_COMPILE_COMMANDS ON`. Sau khi chạy `cmake -S . -B build`, nếu editor báo thiếu include thì chạy **Restart Language Server** (hoặc Reload Window).
@@ -58,7 +60,7 @@ rm -rf /tmp/lab02_src_check
 | Nhóm | File được phép chỉnh sửa chính | File test tương ứng |
 | :--- | :--- | :--- |
 | **Hạ tầng chung** *(hạn chế sửa tự ý — cần báo nhóm)* | `CMakeLists.txt`, `source/CMakeLists.txt`, `source/common/{config,clock,base64url}.*`, `source/server/db/database.*`, `source/server/http/*`, `source/client/api_client.*`, `source/server/main_server.cpp`, `source/client/main_client.cpp` | `test/unit/test_base64url.cpp`, `test/unit/test_database_and_router.cpp` |
-| **Phần 1 — Xác thực & Phiên (Auth)** | `source/server/auth/*`, `source/server/routes/auth_routes.*` (+ thêm lệnh `register`/`login` vào `source/client/cli_controller.cpp`) | `test/unit/test_part1_auth.cpp` |
+| **Phần 1 — Xác thực & Phiên (Auth)** | `source/server/auth/{auth_types,password_hasher,jwt_manager,user_repository,auth_service}.*`, `source/server/routes/auth_routes.*`, `source/client/auth_client.*` (+ nối lệnh `register`/`login`/`logout` vào `source/client/cli_controller.cpp`) | `test/unit/test_part1_auth.cpp` |
 | **Phần 2 — Mã hóa Client, Notes & CLI** | `source/common/crypto_aes_gcm.*`, `source/server/notes/*`, `source/server/routes/note_routes.*`, `source/client/note_client.*`, `source/client/cli_controller.*` | `test/unit/test_part2_crypto.cpp` |
 | **Phần 3 — Mã hóa đầu-cuối (E2EE)** | `source/common/crypto_dh.*`, `source/server/e2ee/*`, `source/server/routes/e2ee_routes.*`, `source/client/e2ee_client.*` (+ nối lệnh `e2ee-share` vào `cli_controller.cpp`) | `test/unit/test_part3_e2ee.cpp` |
 | **Phần 4 — Kiểm soát thời gian truy cập** | `source/common/share_url.*`, `source/server/access_control/*`, `source/server/routes/share_routes.*`, `source/client/share_client.*` (+ nối lệnh `share`/`shares`/`revoke`/`open-url` vào `cli_controller.cpp`) | `test/unit/test_part4_access_control.cpp` |
@@ -101,14 +103,14 @@ Quy ước trạng thái:
 
 ### 3.3 `source/server/` — 4 Phần nghiệp vụ
 
-#### Phần 1: Xác thực & Phiên (`server/auth/`, `server/routes/auth_routes.{h,cpp}`)
+#### Phần 1: Xác thực & Phiên (`server/auth/`, `server/routes/auth_routes.{h,cpp}`, `client/auth_client.{h,cpp}`)
 | File | Class / Hàm | Trạng thái | Phụ trách & Lưu ý |
 | :--- | :--- | :---: | :--- |
-| `server/auth/auth_types.h` | `AuthContext`, `IAuthVerifier::verify(req)` | **Sẵn sàng (interface)** | Hợp đồng để Phần 2, 3, 4 xác thực `Bearer <jwt>` mà không phụ thuộc cách cài JWT bên trong. |
-| `server/auth/auth_service.{h,cpp}` | `AuthService::verify(req)` | **TODO Phần 1** | Kiểm tra JWT (`sub`, `exp`, chữ ký, denylist). |
-| `server/auth/auth_service.{h,cpp}` | `AuthService::registerUser(username, password)` | **TODO Phần 1** | Băm mật khẩu bằng Argon2id + salt + pepper, lưu bảng `users`. |
-| `server/auth/auth_service.{h,cpp}` | `AuthService::login(username, password)` | **TODO Phần 1** | Đối chiếu mật khẩu và cấp JWT. |
-| `server/auth/auth_service.{h,cpp}` | `AuthService::logout(token)` | **TODO Phần 1** | Thu hồi phiên (`jti` denylist nếu áp dụng). |
+| `server/auth/auth_types.h` | `AuthContext`, `UserRecord`, `RegisterResult`, `LoginResult`, `IAuthVerifier::verify(req)` | **Sẵn sàng (interface/model)** | Hợp đồng để Phần 2, 3, 4 xác thực `Bearer <jwt>` mà không phụ thuộc cách cài JWT bên trong. |
+| `server/auth/password_hasher.{h,cpp}` | `PasswordHasher` (`hashPassword`, `verifyPassword`) | **TODO Phần 1** | Băm và kiểm tra mật khẩu bằng Argon2id + random salt + server pepper (`libsodium`); destructor tự xóa `pepper_`. |
+| `server/auth/jwt_manager.{h,cpp}` | `JwtClaims`, `JwtManager` (`issueToken`, `verifyToken`, `revokeToken`, `isRevoked`) | **TODO Phần 1** | Cấp/xác thực JWT (`sub`, `username`, `jti`, `iat`, `exp`), so sánh chữ ký constant-time và quản lý denylist thu hồi phiên; destructor tự xóa `signing_secret_`. |
+| `server/auth/user_repository.{h,cpp}` | `UserRepository` (`insertUser`, `findByUsername`, `findById`, `usernameExists`) | **TODO Phần 1** | CRUD SQLite cho bảng `users`. |
+| `server/auth/auth_service.{h,cpp}` | `AuthService` (`verify`, `registerUser`, `login`, `logout`) | **TODO Phần 1** | Điều phối `UserRepository`, `PasswordHasher` và `JwtManager`. |
 | `server/routes/auth_routes.{h,cpp}` | `registerAuthRoutes(router, auth_service)` | **Stub (501)** | Gắn `POST /api/v1/auth/register`, `/login`, `/logout`. |
 
 #### Phần 2: Ghi chú mã hóa (`server/notes/`, `server/routes/note_routes.{h,cpp}`)
@@ -142,6 +144,7 @@ Quy ước trạng thái:
 | File | Class / Hàm | Trạng thái | Phụ trách & Lưu ý |
 | :--- | :--- | :---: | :--- |
 | `client/api_client.{h,cpp}` | `ApiClient` (`get`, `post`, `put`, `del`, `baseUrl`) | **Sẵn sàng** | Bọc `libcurl`, hỗ trợ `Bearer JWT`; luôn cắt `#fragment` trước khi gửi HTTP để giữ Zero-Knowledge. |
+| `client/auth_client.{h,cpp}` | `AuthSession`, `AuthClient` (`registerUser`, `login`, `logout`, `saveSession`, `loadSession`, `clearSession`) | **TODO Phần 1** | Gọi API đăng ký/đăng nhập/đăng xuất và lưu/đọc/xóa phiên làm việc cục bộ (`jwt_token`, `kdf_salt`, quyền file `0600`). |
 | `client/note_client.{h,cpp}` | `NoteClient::uploadNote` (+ mở rộng list/download/delete) | **TODO Phần 2** | Mã hóa file phía client bằng AES-256-GCM rồi gọi API `/notes`. |
 | `client/e2ee_client.{h,cpp}` | `E2eeClient::shareNoteE2ee` (+ mở rộng nhận/giải mã) | **TODO Phần 3** | Lấy public key người nhận, trao đổi khóa X25519, bọc khóa, xóa khóa phiên. |
 | `client/share_client.{h,cpp}` | `ShareClient` (`createShareLink`, `listShareLinks`, `revokeShareLink`, `openShareUrl`) | **TODO Phần 4** | Tạo link (sinh `share_key`, ghép `#k=`), liệt kê, thu hồi, mở link (tách `#k=` cục bộ rồi giải mã). |

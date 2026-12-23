@@ -137,6 +137,7 @@ MMMH-Lab02/
 │   └── client/
 │       ├── main_client.cpp
 │       ├── api_client.{hpp,cpp}
+│       ├── auth_client.{h,cpp}    # (Phần 1) Đăng ký, đăng nhập, logout, lưu phiên
 │       ├── cli_controller.{hpp,cpp}
 │       ├── note_client.{hpp,cpp}
 │       ├── e2ee_client.{hpp,cpp}
