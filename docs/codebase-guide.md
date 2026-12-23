@@ -3,6 +3,7 @@
 Tài liệu này giúp 4 thành viên nắm nhanh: cách build/chạy, ai phụ trách file nào, luồng gọi hàm từ Client → Server → DB, và **đầu vào / đầu ra / công dụng cụ thể của từng hàm**.
 
 Xem thêm:
+- Checklist TODO từng thành viên: [TODO.md](TODO.md)
 - Kế hoạch tổng thể & hợp đồng API/DB: [project-plan.md](plan/project-plan.md)
 - Đề bài gốc: [Lab02.pdf](Lab02.pdf)
 
