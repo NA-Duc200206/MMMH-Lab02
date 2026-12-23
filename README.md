@@ -14,12 +14,28 @@
 - **Ngôn ngữ & thư viện:** Triển khai bằng **C++**, **Rust**, hoặc **Go** kết hợp các thư viện mật mã chuẩn, phổ biến.
 - **Kiểm thử:** Bao gồm các kịch bản kiểm tra xác thực (kể cả lỗi), mã hóa/giải mã & bảo vệ khóa, liên kết hết hạn và trao đổi khóa/khóa phiên E2EE.
 
+## Tài liệu & kế hoạch
+
+- **Hướng dẫn codebase (file/hàm nào làm gì):** [`docs/codebase-guide.md`](docs/codebase-guide.md)
+- **Kế hoạch tổng thể dự án:** [`docs/plan/project-plan.md`](docs/plan/project-plan.md)
+- **Kế hoạch chi tiết Phần 4:** [`docs/plan/part4-access-control-plan.md`](docs/plan/part4-access-control-plan.md)
+
+## Build & chạy test nhanh
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
 ## Cấu trúc thư mục
 
 ```text
 MMMH-Lab02/
-├── docs/       # Đề bài Lab02.pdf
-├── source/     # Mã nguồn ứng dụng
-├── report/     # Báo cáo LaTeX
+├── CMakeLists.txt
+├── docs/           # Đề bài Lab02.pdf, codebase-guide.md và thư mục plan/
+├── source/         # Mã nguồn C++20 (common/, server/, client/, CMakeLists.txt)
+├── test/           # Unit/integration tests (GoogleTest) và fixtures/
+├── report/         # Báo cáo LaTeX
 └── README.md
 ```
