@@ -1,0 +1,32 @@
+\section{Thách thức và giải pháp}
+Trong quá trình thiết kế, tích hợp và kiểm thử hệ thống, nhóm gặp năm thách thức kỹ thuật chính và đã giải quyết triệt để. Mỗi vấn đề được trình bày tách biệt rõ giữa nguyên nhân và hướng khắc phục như dưới đây.
+
+\subsection{Nguy cơ bế tắc (Deadlock) do dùng chung mutex không đệ quy}
+\begin{itemize}
+    \item \textbf{Thách thức:} Hai lớp \code{ShareService} và \code{NoteStore} đều dùng chung một đối tượng \code{ServerDb::mutex()} (kiểu \code{std::mutex} không đệ quy). Nếu \code{ShareService} giữ khóa mutex rồi gọi trực tiếp hàm của \code{NoteStore} (hàm này cũng khóa lại cùng mutex), tiến trình sẽ tự khóa chính mình và bị treo vĩnh viễn.
+    \item \textbf{Giải pháp:} Áp dụng nguyên tắc không bao giờ gọi \code{NoteStore} khi đang giữ \code{db_.mutex()}. Mọi bước kiểm tra quyền sở hữu (\code{noteExists}, \code{isOwner}) và bước đọc tập tin bản mã từ đĩa (\code{getNoteBlobById}) đều được tách ra thực thi hoàn toàn ngoài phạm vi khóa của \code{ShareService}.
+\end{itemize}
+
+\subsection{Điều kiện tranh chấp TOCTOU với giới hạn lượt xem (\texorpdfstring{\texttt{max\_views = 1}}{max\_views = 1})}
+\begin{itemize}
+    \item \textbf{Thách thức:} Nếu máy chủ kiểm tra điều kiện \code{current_views < max_views} bằng một câu lệnh \code{SELECT} riêng biệt rồi mới tăng bộ đếm bằng câu lệnh \code{UPDATE}, nhiều yêu cầu đến đồng thời có thể cùng vượt qua bước kiểm tra và mở thành công liên kết chỉ cho phép 1 lượt xem.
+    \item \textbf{Giải pháp:} Gộp toàn bộ điều kiện trạng thái \code{ACTIVE}, \code{expires_at > now} và \code{current_views < max_views} trực tiếp vào mệnh đề \code{WHERE} của một câu lệnh \code{UPDATE} có điều kiện nguyên tử trong SQLite, sau đó xác nhận số dòng bị ảnh hưởng đúng bằng 1 (\code{sqlite3_changes == 1}).
+\end{itemize}
+
+\subsection{Bảo vệ khóa \texorpdfstring{\texttt{\#k=}}{\#k=} và định tuyến nhầm qua HTTP proxy cục bộ}
+\begin{itemize}
+    \item \textbf{Thách thức:} Trong môi trường có đặt biến \code{HTTP_PROXY}, thư viện \code{libcurl} tự động chuyển tiếp cả các yêu cầu tới \code{127.0.0.1} qua proxy, gây lỗi phản hồi 400 giả khi chạy kiểm thử HTTP thật. Song song đó, hệ thống phải bảo đảm phần khóa giải mã nằm sau ký tự \texttt{\#} không bao giờ rời khỏi máy khách.
+    \item \textbf{Giải pháp:} Chủ động cắt bỏ toàn bộ URL fragment ở cả hai lớp \code{RemoteNoteService::openUrl} và \code{ApiClient::resolveAndStripUrl} trước khi gọi \code{libcurl}, đồng thời thiết lập \code{NO_PROXY=127.0.0.1,localhost} trong quá trình kiểm thử tích hợp cục bộ.
+\end{itemize}
+
+\subsection{Điểm bậc thấp X25519 và ràng buộc ngữ cảnh HKDF-SHA256}
+\begin{itemize}
+    \item \textbf{Thách thức:} Khi trao đổi khóa Diffie-Hellman trên đường cong X25519, một bên độc hại có thể gửi khóa công khai bậc thấp khiến bí mật chung tính ra toàn byte 0. Ngoài ra, nếu khóa phiên sinh từ HKDF không gắn thông tin ngữ cảnh thì có thể bị nhầm lẫn hoặc tái sử dụng giữa các cặp người dùng và ghi chú khác nhau.
+    \item \textbf{Giải pháp:} Kiểm tra chặt độ dài khóa 32 byte và từ chối mọi bí mật chung toàn 0 bên trong hàm \code{x25519SharedSecret}. Đồng thời, gắn đầy đủ tên người gửi, người nhận và \code{note_id} vào trường \code{info} của HKDF-SHA256 để mỗi lần chia sẻ tạo ra một khóa phiên ràng buộc duy nhất.
+\end{itemize}
+
+\subsection{Tương thích CMake đa môi trường và tích hợp song song 4 thành viên}
+\begin{itemize}
+    \item \textbf{Thách thức:} Một số phiên bản CMake mới phát cảnh báo deprecated đối với target \code{SQLite::SQLite3}, đồng thời cả 4 thành viên cùng phát triển song song nên dễ phát sinh xung đột hoặc ghi đè mã nguồn của nhau khi tích hợp.
+    \item \textbf{Giải pháp:} Bổ sung kiểm tra tương thích tự động chọn \code{SQLite3::SQLite3} (hoặc fallback về \code{SQLite::SQLite3}). Toàn bộ 20 tệp gốc của phân hệ xác thực và CLI được giữ nguyên vẹn; các phần kết nối qua giao diện trừu tượng \code{NoteService} và tách nhánh Git riêng theo từng tính năng trước khi hợp nhất bằng Pull Request.
+\end{itemize}

@@ -1,3 +1,63 @@
-% File tài liệu tham khảo (BibTeX) cho Báo cáo Lab 02 - Nhập môn Mã hóa Mật mã
-% Thêm các mục trích dẫn chuẩn tại đây (ví dụ: tài liệu OWASP, RFC, tài liệu thư viện mật mã sử dụng)
-% Sau khi thêm mục và sử dụng \cite{...} trong main.tex, bỏ comment phần bibliography ở cuối main.tex.
+@techreport{nist_gcm,
+  author       = {Morris Dworkin},
+  title        = {Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode ({GCM}) and {GMAC}},
+  institution  = {National Institute of Standards and Technology (NIST)},
+  type         = {NIST Special Publication},
+  number       = {800-38D},
+  year         = {2007},
+  url          = {https://csrc.nist.gov/publications/detail/sp/800-38d/final}
+}
+
+@misc{rfc9106,
+  author       = {Alex Biryukov and Daniel Dinu and Dmitry Khovratovich and Simon Josefsson},
+  title        = {Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications},
+  howpublished = {RFC 9106, IETF},
+  year         = {2021},
+  url          = {https://datatracker.ietf.org/doc/html/rfc9106}
+}
+
+@misc{rfc7519,
+  author       = {Michael B. Jones and John Bradley and Nat Sakimura},
+  title        = {{JSON} Web Token ({JWT})},
+  howpublished = {RFC 7519, IETF},
+  year         = {2015},
+  url          = {https://datatracker.ietf.org/doc/html/rfc7519}
+}
+
+@misc{rfc7748,
+  author       = {Adam Langley and Mike Hamburg and Sean Turner},
+  title        = {Elliptic Curves for Security},
+  howpublished = {RFC 7748, IETF},
+  year         = {2016},
+  url          = {https://datatracker.ietf.org/doc/html/rfc7748}
+}
+
+@misc{rfc5869,
+  author       = {Hugo Krawczyk and Pasi Eronen},
+  title        = {{HMAC}-based Extract-and-Expand Key Derivation Function ({HKDF})},
+  howpublished = {RFC 5869, IETF},
+  year         = {2010},
+  url          = {https://datatracker.ietf.org/doc/html/rfc5869}
+}
+
+@misc{owasp_auth,
+  author       = {{OWASP Foundation}},
+  title        = {Authentication Cheat Sheet and Password Storage Cheat Sheet},
+  howpublished = {OWASP Cheat Sheet Series},
+  year         = {2025},
+  url          = {https://cheatsheetseries.owasp.org/}
+}
+
+@manual{openssl_docs,
+  author       = {{OpenSSL Software Foundation}},
+  title        = {{OpenSSL} 4.1 Cryptography and {SSL/TLS} Toolkit Documentation},
+  year         = {2026},
+  url          = {https://docs.openssl.org/}
+}
+
+@manual{libsodium_docs,
+  author       = {Frank Denis},
+  title        = {libsodium 1.0.22 Documentation},
+  year         = {2026},
+  url          = {https://doc.libsodium.org/}
+}

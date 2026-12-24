@@ -1,0 +1,56 @@
+\section{Kiểm thử}
+
+\subsection{Phương pháp và công cụ kiểm thử}
+Nhóm áp dụng kiểm thử tự động nhiều tầng bằng \textbf{GoogleTest 1.18.0} tích hợp với \textbf{CTest}. Bộ kiểm thử được đặt trong thư mục \code{project_02_test/} gồm 6 tệp độc lập, bao phủ từ mức đơn vị (unit test nguyên thủy mật mã, parser URL, băm mật khẩu), mức tích hợp (định tuyến HTTP, cơ sở dữ liệu, kiểm soát phân quyền và đồng thời đa luồng) đến mức hệ thống end-to-end (khởi chạy \code{HttpServer} thật trên cổng loopback và gọi qua \code{RemoteNoteService} dùng \code{libcurl}):
+\begin{itemize}
+    \item \code{test_auth.cpp}: Kiểm thử toàn diện phân hệ xác thực (Argon2id + pepper, JWT HS256, khóa tạm, thu hồi token, lưu trữ SQLite bền vững, quyền tệp khóa bí mật).
+    \item \code{test_adapter.cpp}: Kiểm thử lớp tích hợp \code{AuthNoteService} kết nối giao diện \code{NoteService}.
+    \item \code{test_server_http.cpp}: Kiểm thử khởi tạo schema \code{ServerDb}, định tuyến \code{HttpRouter} và tích hợp \code{/api/v1/auth/*} với \code{AuthService} thật.
+    \item \code{test_note_encryption.cpp}: Kiểm thử Base64/Base64URL, Argon2id Master Key, AES-256-GCM (kể cả dữ liệu rỗng, tiếng Việt UTF-8 và nhị phân 64 KB), kiểm tra phát hiện sửa 1 bit, tính chất Zero-Knowledge trên đĩa/DB, cô lập hai người dùng và luồng HTTP E2E.
+    \item \code{test_access_control.cpp}: Kiểm thử ghép/tách/parse URL (cả hợp lệ lẫn dị dạng), ràng buộc TTL/\code{max_views}, hết hạn \code{410}, tranh chấp 10 luồng đồng thời, \code{require_auth}, thu hồi theo \code{share_id}/\code{note_id}, \code{cleanupExpired} và luồng HTTP E2E Zero-Knowledge.
+    \item \code{test_e2ee.cpp}: Kiểm thử trao đổi khóa X25519 + HKDF-SHA256, từ chối khóa sai độ dài hoặc điểm bậc thấp toàn 0, phân quyền API \code{/api/v1/e2ee/*} và luồng HTTP E2E chia sẻ--nhận--thu hồi giữa ba người dùng.
+\end{itemize}
+
+\subsection{Kịch bản và kết quả kiểm thử}
+Toàn bộ 80 ca kiểm thử đều vượt qua \textbf{100\%} trên môi trường Linux (GCC 16.2.1, Debug build bật \code{-Wall -Wextra}, 0 cảnh báo) với tổng thời gian thực thi \textbf{2,85 giây}. Kết quả chi tiết theo từng nhóm yêu cầu được tổng hợp tại Bảng~\ref{tab:test-results}.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.22}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{4.4cm}|Y|>{\centering\arraybackslash}p{2.6cm}|}
+\hline
+\textbf{Nhóm kiểm thử} & \textbf{Các kịch bản kiểm thử chính} & \textbf{Kết quả} \\ \hline
+Xác thực \& phiên (\code{test_auth}, \code{test_adapter}) & Đăng ký/đăng nhập hợp lệ \& lỗi, mật khẩu yếu/phổ biến/tiếng Việt, pepper bắt buộc, chống SQL injection, khóa tạm sau 5 lần sai, tự nâng cấp hash yếu, kiểm tra/thu hồi JWT, hết hạn phiên, lưu trữ bền vững và quyền tệp \code{secrets/}. & \textbf{60 / 60 PASS} (46 + 14) \\ \hline
+Hạ tầng HTTP (\code{test_server_http}) & Khởi tạo đủ 5 bảng nghiệp vụ trên \code{ServerDb}, khớp tham số động/query của \code{HttpRouter}, trả \code{404}, tích hợp \code{/api/v1/auth/*} trả kèm \code{kdf_salt_b64}. & \textbf{3 / 3 PASS} \\ \hline
+Mã hóa / Giải mã (\code{test_note_encryption}) & Base64/Base64URL hợp lệ \& từ chối rác, Argon2id tất định/nhạy salt, AES-256-GCM rỗng/UTF-8/nhị phân 64 KB, sửa 1 bit ciphertext/IV/tag/AAD/sai khóa đều thất bại, Zero-Knowledge trên đĩa \& DB, cô lập 2 người dùng, E2E HTTP thật. & \textbf{6 / 6 PASS} \\ \hline
+Giới hạn truy cập (\code{test_access_control}) & Parse URL hợp lệ \& dị dạng, ràng buộc TTL/\code{max_views}, \code{share_id} 128-bit duy nhất, hết hạn TTL trả \code{410 EXPIRED}, giới hạn 1/3/vô hạn lượt xem, \textbf{10 luồng đồng thời} trên \code{max_views=1} (chỉ đúng 1 thành công), \code{require_auth} \code{401} không trừ lượt, thu hồi theo \code{share_id}/\code{note_id}, \code{cleanupExpired}, sửa \texttt{\#k=} bị GCM từ chối. & \textbf{7 / 7 PASS} \\ \hline
+Mã hóa đầu-cuối (\code{test_e2ee}) & Trao đổi khóa X25519 + HKDF tạo khóa phiên giống nhau giữa Alice--Bob và khác với Eve/ngữ cảnh khác, từ chối khóa sai độ dài hoặc toàn 0, phân quyền \code{/api/v1/e2ee/*} (401/400/404/410), E2E HTTP thật: Bob giải mã đúng bản gốc, Charlie bị chặn, thu hồi xong Bob không đọc lại được. & \textbf{4 / 4 PASS} \\ \hline
+\multicolumn{2}{|r|}{\textbf{Tổng cộng toàn bộ kiểm thử tự động (CTest, 2,85 giây)}} & \textbf{80 / 80 PASS (100\%)} \\ \hline
+\end{tabularx}
+\caption{Tổng hợp các kịch bản và kết quả kiểm thử tự động}
+\label{tab:test-results}
+\end{table}
+
+\subsection{Đánh giá an toàn theo mô hình mối đe dọa (Threat Model)}
+Bảng~\ref{tab:threat-model} đối chiếu các kịch bản tấn công điển hình với cơ chế phòng vệ thực tế đã cài đặt, ca kiểm thử chứng minh tương ứng và giới hạn còn lại của hệ thống ở phiên bản Lab 02.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{2.8cm}|Y|>{\raggedright\arraybackslash}p{3.9cm}|>{\centering\arraybackslash}p{1.8cm}|}
+\hline
+\textbf{Mối đe dọa / Kịch bản} & \textbf{Cơ chế phòng vệ trong \code{SecNote}} & \textbf{Kiểm chứng} & \textbf{Mức bảo vệ} \\ \hline
+Lộ CSDL SQLite \& thư mục \code{storage/} trên server & Mật khẩu băm Argon2id + pepper; ghi chú \& tên tệp mã hóa AES-256-GCM; \code{note_key} được bọc bằng \code{master_key} chỉ có ở client; URL không lưu \texttt{\#k=}. & \code{test_auth}, \code{test_note_encryption}, \code{test_e2ee} & \textbf{Chặn được} \\ \hline
+Sửa đổi bản mã, IV, tag, AAD hoặc khóa \texttt{\#k=} & Thẻ xác thực GCM 128-bit từ chối ngay khi sai 1 bit; trả \code{std::nullopt} và không ghi tệp đầu ra bị hỏng. & \code{test_note_encryption}, \code{test_access_control} & \textbf{Chặn được} \\ \hline
+Vét cạn mật khẩu \& dò tên người dùng qua kênh thời gian & Khóa tạm 300 s sau 5 lần sai; luôn chạy \code{dummyHash} khi không tìm thấy user; ràng buộc độ mạnh mật khẩu. & \code{test_auth} & \textbf{Chặn được} \\ \hline
+Tái sử dụng JWT sau khi người dùng đăng xuất & Mã \code{jti} được ghi vào bảng \code{revoked_tokens} và kiểm tra mỗi lần xác thực Bearer token. & \code{test_auth}, \code{test_server_http} & \textbf{Chặn được} \\ \hline
+Vượt giới hạn \code{max_views} đồng thời hoặc sửa \code{exp} URL & \code{UPDATE} SQL có điều kiện nguyên tử; server luôn kiểm tra \code{expires_at} trong SQLite theo \code{share_id} 128-bit. & \code{test_access_control} (10 luồng) & \textbf{Chặn được} \\ \hline
+Người thứ 3 đọc E2EE / gửi điểm bậc thấp X25519 / path traversal & Kiểm tra phân quyền \code{sender}/\code{recipient}, từ chối bí mật chung toàn 0, gắn ngữ cảnh HKDF, kiểm tra \code{note_id}/\code{share_id} chỉ gồm \code{[A-Za-z0-9_-]}. & \code{test_e2ee}, \code{test_note_encryption} & \textbf{Chặn được} \\ \hline
+Nghe lén metadata / MITM trong LAN hoặc server đánh tráo $pk$ & Chưa bật TLS/HTTPS và chưa xác thực dấu vân tay khóa công khai (Safety Number / TOFU). & Ngoài phạm vi Lab 02 & \textit{Hướng cải tiến (Mục 6)} \\ \hline
+\end{tabularx}
+\caption{Mô hình mối đe dọa, cơ chế phòng vệ và phạm vi bảo vệ của \code{SecNote}}
+\label{tab:threat-model}
+\end{table}
+
