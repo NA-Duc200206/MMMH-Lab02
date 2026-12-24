@@ -164,4 +164,223 @@ std::vector<std::uint8_t> ServerDb::getOrCreateKdfSalt(const std::string& userna
     return salt;
 }
 
+namespace {
+
+std::vector<std::uint8_t> readBlobColumn(sqlite3_stmt* stmt, int col) {
+    const auto* ptr = static_cast<const std::uint8_t*>(sqlite3_column_blob(stmt, col));
+    const int len = sqlite3_column_bytes(stmt, col);
+    if (ptr == nullptr || len <= 0) return {};
+    return std::vector<std::uint8_t>(ptr, ptr + len);
+}
+
+std::string readTextColumn(sqlite3_stmt* stmt, int col) {
+    const auto* ptr = reinterpret_cast<const char*>(sqlite3_column_text(stmt, col));
+    const int len = sqlite3_column_bytes(stmt, col);
+    if (ptr == nullptr || len <= 0) return {};
+    return std::string(ptr, static_cast<std::size_t>(len));
+}
+
+E2eeShareRecord readE2eeShareRow(sqlite3_stmt* stmt) {
+    E2eeShareRecord rec;
+    rec.e2ee_share_id = readTextColumn(stmt, 0);
+    rec.note_id = readTextColumn(stmt, 1);
+    rec.sender_username = readTextColumn(stmt, 2);
+    rec.recipient_username = readTextColumn(stmt, 3);
+    rec.ephemeral_pub = readBlobColumn(stmt, 4);
+    rec.wrapped_key = readBlobColumn(stmt, 5);
+    rec.wrap_iv = readBlobColumn(stmt, 6);
+    rec.wrap_tag = readBlobColumn(stmt, 7);
+    rec.status = readTextColumn(stmt, 8);
+    rec.created_at = sqlite3_column_int64(stmt, 9);
+    return rec;
+}
+
+}  // namespace
+
+void ServerDb::upsertE2eePublicKey(const std::string& username,
+                                   const std::vector<std::uint8_t>& public_key,
+                                   std::int64_t now_unix) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_,
+                           "INSERT INTO e2ee_public_keys (username, public_key, updated_at) "
+                           "VALUES (?, ?, ?) "
+                           "ON CONFLICT(username) DO UPDATE SET "
+                           "public_key = excluded.public_key, updated_at = excluded.updated_at;",
+                           -1,
+                           &stmt,
+                           nullptr) != SQLITE_OK) {
+        throw std::runtime_error("Failed to prepare upsert e2ee_public_keys: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+    sqlite3_bind_text(stmt, 1, username.c_str(), static_cast<int>(username.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_blob(stmt, 2, public_key.data(), static_cast<int>(public_key.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt, 3, now_unix);
+    const int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        throw std::runtime_error("Failed to upsert e2ee_public_keys: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+}
+
+std::optional<std::vector<std::uint8_t>> ServerDb::getE2eePublicKey(
+    const std::string& username) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_,
+                           "SELECT public_key FROM e2ee_public_keys WHERE username = ?;",
+                           -1,
+                           &stmt,
+                           nullptr) != SQLITE_OK) {
+        throw std::runtime_error("Failed to prepare select e2ee_public_keys: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+    sqlite3_bind_text(stmt, 1, username.c_str(), static_cast<int>(username.size()),
+                      SQLITE_TRANSIENT);
+
+    std::optional<std::vector<std::uint8_t>> result;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        result = readBlobColumn(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return result;
+}
+
+std::string ServerDb::createE2eeShare(const std::string& note_id,
+                                      const std::string& sender_username,
+                                      const std::string& recipient_username,
+                                      const std::vector<std::uint8_t>& ephemeral_pub,
+                                      const std::vector<std::uint8_t>& wrapped_key,
+                                      const std::vector<std::uint8_t>& wrap_iv,
+                                      const std::vector<std::uint8_t>& wrap_tag,
+                                      std::int64_t now_unix) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string share_id = crypto::toBase64Url(crypto::randomBytes(12));
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(
+            db_,
+            "INSERT INTO e2ee_shares "
+            "(e2ee_share_id, note_id, sender_username, recipient_username, "
+            "ephemeral_pub, wrapped_key, wrap_iv, wrap_tag, status, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?);",
+            -1,
+            &stmt,
+            nullptr) != SQLITE_OK) {
+        throw std::runtime_error("Failed to prepare insert e2ee_shares: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+    sqlite3_bind_text(stmt, 1, share_id.c_str(), static_cast<int>(share_id.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, note_id.c_str(), static_cast<int>(note_id.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, sender_username.c_str(), static_cast<int>(sender_username.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 4, recipient_username.c_str(),
+                      static_cast<int>(recipient_username.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_blob(stmt, 5, ephemeral_pub.data(), static_cast<int>(ephemeral_pub.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_blob(stmt, 6, wrapped_key.data(), static_cast<int>(wrapped_key.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_blob(stmt, 7, wrap_iv.data(), static_cast<int>(wrap_iv.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_blob(stmt, 8, wrap_tag.data(), static_cast<int>(wrap_tag.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt, 9, now_unix);
+
+    const int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        throw std::runtime_error("Failed to insert e2ee_shares: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+    return share_id;
+}
+
+std::vector<E2eeShareRecord> ServerDb::listE2eeSharesForUser(const std::string& username,
+                                                             bool as_sender) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const char* sql = as_sender
+        ? "SELECT e2ee_share_id, note_id, sender_username, recipient_username, "
+          "ephemeral_pub, wrapped_key, wrap_iv, wrap_tag, status, created_at "
+          "FROM e2ee_shares WHERE sender_username = ? AND status = 'ACTIVE' "
+          "ORDER BY created_at DESC;"
+        : "SELECT e2ee_share_id, note_id, sender_username, recipient_username, "
+          "ephemeral_pub, wrapped_key, wrap_iv, wrap_tag, status, created_at "
+          "FROM e2ee_shares WHERE recipient_username = ? AND status = 'ACTIVE' "
+          "ORDER BY created_at DESC;";
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        throw std::runtime_error("Failed to prepare list e2ee_shares: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+    sqlite3_bind_text(stmt, 1, username.c_str(), static_cast<int>(username.size()),
+                      SQLITE_TRANSIENT);
+
+    std::vector<E2eeShareRecord> rows;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        rows.push_back(readE2eeShareRow(stmt));
+    }
+    sqlite3_finalize(stmt);
+    return rows;
+}
+
+std::optional<E2eeShareRecord> ServerDb::getE2eeShareById(
+    const std::string& e2ee_share_id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(
+            db_,
+            "SELECT e2ee_share_id, note_id, sender_username, recipient_username, "
+            "ephemeral_pub, wrapped_key, wrap_iv, wrap_tag, status, created_at "
+            "FROM e2ee_shares WHERE e2ee_share_id = ?;",
+            -1,
+            &stmt,
+            nullptr) != SQLITE_OK) {
+        throw std::runtime_error("Failed to prepare get e2ee_shares: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+    sqlite3_bind_text(stmt, 1, e2ee_share_id.c_str(), static_cast<int>(e2ee_share_id.size()),
+                      SQLITE_TRANSIENT);
+
+    std::optional<E2eeShareRecord> rec;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        rec = readE2eeShareRow(stmt);
+    }
+    sqlite3_finalize(stmt);
+    return rec;
+}
+
+bool ServerDb::revokeE2eeShare(const std::string& sender_username,
+                               const std::string& e2ee_share_id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(
+            db_,
+            "UPDATE e2ee_shares SET status = 'REVOKED' "
+            "WHERE e2ee_share_id = ? AND sender_username = ? AND status = 'ACTIVE';",
+            -1,
+            &stmt,
+            nullptr) != SQLITE_OK) {
+        throw std::runtime_error("Failed to prepare revoke e2ee_shares: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+    sqlite3_bind_text(stmt, 1, e2ee_share_id.c_str(), static_cast<int>(e2ee_share_id.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, sender_username.c_str(), static_cast<int>(sender_username.size()),
+                      SQLITE_TRANSIENT);
+
+    const int rc = sqlite3_step(stmt);
+    const int changes = sqlite3_changes(db_);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        throw std::runtime_error("Failed to revoke e2ee_shares: " +
+                                 std::string(sqlite3_errmsg(db_)));
+    }
+    return changes > 0;
+}
+
 }  // namespace secnote::server

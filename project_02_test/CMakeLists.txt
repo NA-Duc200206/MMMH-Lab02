@@ -40,3 +40,8 @@ add_executable(test_access_control test_access_control.cpp)
 target_link_libraries(test_access_control PRIVATE secnote_net auth GTest::gtest_main Threads::Threads)
 target_compile_options(test_access_control PRIVATE -Wall -Wextra)
 gtest_discover_tests(test_access_control)
+
+add_executable(test_e2ee test_e2ee.cpp)
+target_link_libraries(test_e2ee PRIVATE secnote_net auth GTest::gtest_main Threads::Threads)
+target_compile_options(test_e2ee PRIVATE -Wall -Wextra)
+gtest_discover_tests(test_e2ee)

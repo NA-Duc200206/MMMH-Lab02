@@ -109,6 +109,15 @@ std::optional<std::vector<std::uint8_t>> unwrapNoteKey(
     return crypto::aes256GcmDecrypt(wrap_payload, master_key);
 }
 
+// Tạo context info cho HKDF-SHA256 gắn chặt sender, recipient và note_id.
+std::vector<std::uint8_t> buildE2eeHkdfInfo(const std::string& sender,
+                                            const std::string& recipient,
+                                            const std::string& note_id) {
+    const std::string info =
+        "secnote-e2ee-session-v1|" + sender + "|" + recipient + "|" + note_id;
+    return std::vector<std::uint8_t>(info.begin(), info.end());
+}
+
 }  // namespace
 
 RemoteNoteService::RemoteNoteService(std::string server_url, bool low_cost_kdf)
@@ -119,6 +128,11 @@ RemoteNoteService::~RemoteNoteService() {
         crypto::secureZero(master_key_.data(), master_key_.size());
         master_key_.clear();
     }
+    if (!e2ee_private_key_.empty()) {
+        crypto::secureZero(e2ee_private_key_.data(), e2ee_private_key_.size());
+        e2ee_private_key_.clear();
+    }
+    e2ee_public_key_.clear();
 }
 
 Result RemoteNoteService::registerUser(const std::string& user, const std::string& pass) {
@@ -153,6 +167,22 @@ Result RemoteNoteService::login(const std::string& user, const std::string& pass
         master_key_ = std::move(derived);
         token_ = j.at("token").get<std::string>();
         user_ = user;
+
+        const std::string e2ee_label = "secnote-e2ee-x25519-v1";
+        auto e2ee_seed = crypto::hkdfSha256(
+            master_key_, {}, std::vector<std::uint8_t>(e2ee_label.begin(), e2ee_label.end()),
+            crypto::kX25519KeyBytes);
+        KeyWiper wipe_seed{e2ee_seed};
+        auto kp = crypto::x25519KeyPairFromSeed(e2ee_seed);
+        if (!e2ee_private_key_.empty()) {
+            crypto::secureZero(e2ee_private_key_.data(), e2ee_private_key_.size());
+        }
+        e2ee_private_key_ = std::move(kp.private_key);
+        e2ee_public_key_ = std::move(kp.public_key);
+
+        const nlohmann::json pub_body{{"public_key_b64", crypto::toBase64(e2ee_public_key_)}};
+        api_.put("/api/v1/e2ee/public-key", pub_body.dump(), token_);
+
         return {true, extractMessage(resp, "Đăng nhập thành công.")};
     } catch (const std::exception& e) {
         return {false, std::string("Lỗi xử lý đăng nhập: ") + e.what()};
@@ -167,6 +197,11 @@ void RemoteNoteService::logout() {
         crypto::secureZero(master_key_.data(), master_key_.size());
         master_key_.clear();
     }
+    if (!e2ee_private_key_.empty()) {
+        crypto::secureZero(e2ee_private_key_.data(), e2ee_private_key_.size());
+        e2ee_private_key_.clear();
+    }
+    e2ee_public_key_.clear();
     token_.clear();
     user_.clear();
 }
@@ -431,14 +466,147 @@ Result RemoteNoteService::revoke(const std::string& id) {
     return {true, extractMessage(resp, "Đã thu hồi liên kết chia sẻ.")};
 }
 
-Result RemoteNoteService::shareToUser(const std::string& /*id*/,
-                                      const std::string& /*recipient*/) {
-    return {false, "TODO: Part 3 - chưa cài đặt chia sẻ E2EE."};
+Result RemoteNoteService::shareToUser(const std::string& id, const std::string& recipient) {
+    if (token_.empty() || master_key_.size() != crypto::kAes256KeyBytes) {
+        return {false, "Vui lòng đăng nhập trước khi chia sẻ E2EE."};
+    }
+    if (id.empty() || recipient.empty()) {
+        return {false, "Thiếu ID ghi chú hoặc tên người nhận."};
+    }
+    if (recipient == user_) {
+        return {false, "Không thể tự chia sẻ E2EE cho chính mình."};
+    }
+
+    const auto note_resp = api_.get("/api/v1/notes/" + id, token_);
+    if (!note_resp.transportOk() || note_resp.status_code != 200) {
+        return {false, extractErrorMessage(note_resp)};
+    }
+    const auto pub_resp = api_.get("/api/v1/e2ee/public-key/" + recipient, token_);
+    if (!pub_resp.transportOk() || pub_resp.status_code != 200) {
+        return {false, extractErrorMessage(pub_resp)};
+    }
+
+    try {
+        const auto note_json = nlohmann::json::parse(note_resp.body);
+        auto note_key_opt = unwrapNoteKey(note_json, master_key_);
+        if (!note_key_opt.has_value()) {
+            return {false, "Không mở được khóa ghi chú bằng Master Key."};
+        }
+        KeyWiper wipe_note_key{*note_key_opt};
+
+        const auto pub_json = nlohmann::json::parse(pub_resp.body);
+        const auto recipient_pub = decodeRequiredB64(pub_json, "public_key_b64");
+        if (!recipient_pub.has_value() || recipient_pub->size() != crypto::kX25519KeyBytes) {
+            return {false, "Khóa công khai E2EE của người nhận không hợp lệ."};
+        }
+
+        auto eph = crypto::generateX25519KeyPair();
+        KeyWiper wipe_eph{eph.private_key};
+
+        auto shared_opt = crypto::x25519SharedSecret(eph.private_key, *recipient_pub);
+        if (!shared_opt.has_value()) {
+            return {false, "Không thể tính bí mật chung X25519 với người nhận."};
+        }
+        KeyWiper wipe_shared{*shared_opt};
+
+        auto session_key = crypto::hkdfSha256(
+            *shared_opt, {}, buildE2eeHkdfInfo(user_, recipient, id), crypto::kAes256KeyBytes);
+        KeyWiper wipe_session{session_key};
+
+        const auto wrapped = crypto::aes256GcmEncrypt(*note_key_opt, session_key);
+
+        const nlohmann::json body{
+            {"note_id", id},
+            {"recipient_username", recipient},
+            {"ephemeral_pub_b64", crypto::toBase64(eph.public_key)},
+            {"wrapped_key_b64", crypto::toBase64(wrapped.ciphertext)},
+            {"wrap_iv_b64", crypto::toBase64(wrapped.iv)},
+            {"wrap_tag_b64", crypto::toBase64(wrapped.auth_tag)},
+        };
+
+        const auto share_resp = api_.post("/api/v1/e2ee/shares", body.dump(), token_);
+        if (!share_resp.transportOk() || share_resp.status_code != 201) {
+            return {false, extractErrorMessage(share_resp)};
+        }
+        const auto share_json = nlohmann::json::parse(share_resp.body);
+        const std::string share_id = share_json.at("e2ee_share_id").get<std::string>();
+        return {true, "Đã chia sẻ E2EE thành công. Share ID: " + share_id};
+    } catch (const std::exception& e) {
+        return {false, std::string("Lỗi chia sẻ E2EE: ") + e.what()};
+    }
 }
 
-Result RemoteNoteService::receive(const std::string& /*shareId*/,
-                                  const std::string& /*outPath*/) {
-    return {false, "TODO: Part 3 - chưa cài đặt nhận ghi chú E2EE."};
+Result RemoteNoteService::receive(const std::string& shareId, const std::string& outPath) {
+    if (token_.empty() || e2ee_private_key_.size() != crypto::kX25519KeyBytes) {
+        return {false, "Vui lòng đăng nhập trước khi nhận ghi chú E2EE."};
+    }
+    if (shareId.empty() || outPath.empty()) {
+        return {false, "Thiếu Share ID hoặc đường dẫn lưu file."};
+    }
+
+    const auto resp = api_.get("/api/v1/e2ee/shares/" + shareId, token_);
+    if (!resp.transportOk() || resp.status_code != 200) {
+        return {false, extractErrorMessage(resp)};
+    }
+
+    try {
+        const auto j = nlohmann::json::parse(resp.body);
+        const std::string note_id = j.at("note_id").get<std::string>();
+        const std::string sender = j.at("sender_username").get<std::string>();
+        const std::string recipient = j.at("recipient_username").get<std::string>();
+
+        const auto eph_pub = decodeRequiredB64(j, "ephemeral_pub_b64");
+        const auto wrapped_key = decodeRequiredB64(j, "wrapped_key_b64");
+        const auto wrap_iv = decodeRequiredB64(j, "wrap_iv_b64");
+        const auto wrap_tag = decodeRequiredB64(j, "wrap_tag_b64");
+        const auto ciphertext = decodeRequiredB64(j, "ciphertext_b64");
+        const auto iv = decodeRequiredB64(j, "iv_b64");
+        const auto auth_tag = decodeRequiredB64(j, "auth_tag_b64");
+        if (!eph_pub || !wrapped_key || !wrap_iv || !wrap_tag || !ciphertext || !iv || !auth_tag) {
+            return {false, "Phản hồi chia sẻ E2EE thiếu trường dữ liệu."};
+        }
+
+        auto shared_opt = crypto::x25519SharedSecret(e2ee_private_key_, *eph_pub);
+        if (!shared_opt.has_value()) {
+            return {false, "Không thể tính bí mật chung X25519."};
+        }
+        KeyWiper wipe_shared{*shared_opt};
+
+        auto session_key = crypto::hkdfSha256(
+            *shared_opt, {}, buildE2eeHkdfInfo(sender, recipient, note_id),
+            crypto::kAes256KeyBytes);
+        KeyWiper wipe_session{session_key};
+
+        crypto::AesGcmPayload wrap_payload{*wrapped_key, *wrap_iv, *wrap_tag};
+        auto note_key_opt = crypto::aes256GcmDecrypt(wrap_payload, session_key);
+        if (!note_key_opt.has_value()) {
+            return {false, "Giải mã khóa phiên E2EE thất bại (sai khóa hoặc dữ liệu bị sửa)."};
+        }
+        KeyWiper wipe_note_key{*note_key_opt};
+
+        crypto::AesGcmPayload content_payload{*ciphertext, *iv, *auth_tag};
+        const auto plaintext = crypto::aes256GcmDecrypt(content_payload, *note_key_opt);
+        if (!plaintext.has_value()) {
+            return {false, "Giải mã nội dung ghi chú E2EE thất bại."};
+        }
+        if (!writeBinaryFile(outPath, *plaintext)) {
+            return {false, "Không ghi được file đầu ra: " + outPath};
+        }
+        return {true, "Đã nhận và giải mã ghi chú E2EE tới: " + outPath};
+    } catch (const std::exception& e) {
+        return {false, std::string("Lỗi nhận ghi chú E2EE: ") + e.what()};
+    }
+}
+
+Result RemoteNoteService::revokeE2eeShare(const std::string& e2ee_share_id) {
+    if (token_.empty()) {
+        return {false, "Vui lòng đăng nhập trước khi thu hồi chia sẻ E2EE."};
+    }
+    const auto resp = api_.del("/api/v1/e2ee/shares/" + e2ee_share_id, token_);
+    if (!resp.transportOk() || resp.status_code != 200) {
+        return {false, extractErrorMessage(resp)};
+    }
+    return {true, extractMessage(resp, "Đã thu hồi chia sẻ E2EE.")};
 }
 
 }  // namespace secnote::client

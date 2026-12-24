@@ -14,6 +14,13 @@ constexpr std::size_t kAes256KeyBytes = 32;
 constexpr std::size_t kGcmIvBytes = 12;
 constexpr std::size_t kGcmTagBytes = 16;
 constexpr std::size_t kKdfSaltBytes = 16;
+constexpr std::size_t kX25519KeyBytes = 32;
+
+// Cặp khóa X25519 dùng cho trao đổi khóa Diffie-Hellman (E2EE).
+struct X25519KeyPair {
+    std::vector<std::uint8_t> public_key;
+    std::vector<std::uint8_t> private_key;
+};
 
 // Kết quả mã hóa AES-256-GCM gồm bản mã, IV (12 byte) và thẻ xác thực tag (16 byte).
 struct AesGcmPayload {
@@ -59,5 +66,23 @@ std::optional<std::vector<std::uint8_t>> aes256GcmDecrypt(
 std::vector<std::uint8_t> packAesGcm(const AesGcmPayload& payload);
 // Tách blob [12B IV | 16B TAG | ciphertext] về AesGcmPayload; trả std::nullopt nếu blob ngắn hơn 28 byte.
 std::optional<AesGcmPayload> unpackAesGcm(const std::vector<std::uint8_t>& blob);
+
+// Sinh cặp khóa X25519 (32-byte public, 32-byte private) bằng libsodium crypto_scalarmult_base.
+X25519KeyPair generateX25519KeyPair();
+
+// Dẫn xuất cặp khóa X25519 tất định từ seed 32-byte (dùng để suy ra khóa định danh E2EE từ Master Key).
+X25519KeyPair x25519KeyPairFromSeed(const std::vector<std::uint8_t>& seed);
+
+// Tính bí mật chung X25519 (32-byte) từ khóa bí mật của mình và khóa công khai của đối phương.
+// Trả std::nullopt nếu kích thước khóa sai hoặc điểm công khai không hợp lệ (all-zero shared secret).
+std::optional<std::vector<std::uint8_t>> x25519SharedSecret(
+    const std::vector<std::uint8_t>& my_private_key,
+    const std::vector<std::uint8_t>& peer_public_key);
+
+// Dẫn xuất khóa đối xứng bằng HKDF-SHA256 (OpenSSL EVP_PKEY_HKDF).
+std::vector<std::uint8_t> hkdfSha256(const std::vector<std::uint8_t>& ikm,
+                                     const std::vector<std::uint8_t>& salt = {},
+                                     const std::vector<std::uint8_t>& info = {},
+                                     std::size_t output_len = kAes256KeyBytes);
 
 }  // namespace secnote::crypto
