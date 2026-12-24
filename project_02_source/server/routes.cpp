@@ -1,3 +1,13 @@
+// ============================================================================
+// File: routes.cpp — Khai báo toàn bộ 18 REST API endpoints của SecNote Server
+// Tổng quan API:
+//   * Hệ thống: GET  /api/v1/health
+//   * Phần 1  : POST /api/v1/auth/{register,login,logout}
+//   * Phần 2  : POST/GET /api/v1/notes, GET/DELETE /api/v1/notes/:note_id
+//   * Phần 3  : PUT /api/v1/e2ee/public-key, GET /api/v1/e2ee/public-key/:username,
+//               POST/GET /api/v1/e2ee/shares, GET/DELETE /api/v1/e2ee/shares/:id
+//   * Phần 4  : POST/GET /api/v1/shares, GET/DELETE /api/v1/shares/:share_id
+// ============================================================================
 #include "server/routes.h"
 
 #include "common/crypto_utils.h"
@@ -64,6 +74,7 @@ http::HttpResponse mapShareError(ShareError err, const std::string& message) {
 
 }  // namespace
 
+// Xác thực Bearer JWT; khóa auth_mu vì AuthService dùng kết nối SQLite không có mutex nội bộ.
 std::optional<Session> verifyBearer(const http::HttpRequest& req,
                                     AuthService& auth,
                                     std::mutex& auth_mu) {
@@ -85,8 +96,10 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::json(200, nlohmann::json{{"status", "ok"}});
     });
 
-    // Part 1 - Auth (nối thật vào AuthService của nhóm)
-    // Đăng ký tài khoản mới qua AuthService (201 thành công, 409 trùng tên, 400 đầu vào sai).
+    // ========================================================================
+    // PHẦN 1: XÁC THỰC NGƯỜI DÙNG (Auth — nối trực tiếp tới AuthService)
+    // ========================================================================
+    // POST /api/v1/auth/register — Đăng ký tài khoản mới (201, 409 trùng tên, 400 đầu vào sai).
     router.post("/api/v1/auth/register", [&auth, &auth_mu](const http::HttpRequest& req) {
         nlohmann::json body;
         try {
@@ -112,7 +125,7 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::json(201, nlohmann::json{{"ok", true}, {"message", res.message}});
     });
 
-    // Đăng nhập xác thực tài khoản, trả JWT token kèm `kdf_salt_b64` để client dẫn xuất Master Key.
+    // POST /api/v1/auth/login — Xác thực mật khẩu, cấp JWT token và `kdf_salt_b64` (16B) cho client.
     router.post("/api/v1/auth/login", [&auth, &auth_mu, &db](const http::HttpRequest& req) {
         nlohmann::json body;
         try {
@@ -134,6 +147,7 @@ void registerRoutes(http::HttpRouter& router,
         if (!res.ok) {
             return http::HttpResponse::error(401, "LOGIN_FAILED", res.message);
         }
+        // Sau khi xác thực thành công, cấp kèm kdf_salt_b64 (16B cố định/user) để client dẫn xuất Master Key.
         const auto salt = db.getOrCreateKdfSalt(username);
         return http::HttpResponse::json(200,
                                         nlohmann::json{{"ok", true},
@@ -159,8 +173,10 @@ void registerRoutes(http::HttpRouter& router,
         return http::HttpResponse::json(200, nlohmann::json{{"ok", true}, {"message", res.message}});
     });
 
-    // Part 2 - Encrypted Notes (Zero-Knowledge server storage)
-    // Tải lên ghi chú đã mã hóa ở client (ciphertext, metadata mã hóa và wrapped_key).
+    // ========================================================================
+    // PHẦN 2: GHI CHÚ MÃ HÓA ZERO-KNOWLEDGE (Encrypted Notes)
+    // ========================================================================
+    // POST /api/v1/notes — Lưu ciphertext, metadata mã hóa và wrapped_key (yêu cầu Bearer JWT).
     router.post("/api/v1/notes", [&auth, &auth_mu, &note_store](const http::HttpRequest& req) {
         const auto session = verifyBearer(req, auth, auth_mu);
         if (!session.has_value()) {
@@ -174,6 +190,7 @@ void registerRoutes(http::HttpRouter& router,
             return http::HttpResponse::error(400, "INVALID_JSON", "JSON không hợp lệ.");
         }
 
+        // Kiểm tra chặt định dạng Base64 và kích thước từng trường mật mã (IV 12B, tag 16B, wrapped_key 32B).
         const auto encrypted_meta = parseB64Field(body, "encrypted_meta_b64");
         const auto ciphertext = parseB64Field(body, "ciphertext_b64", 0, true);
         const auto iv = parseB64Field(body, "iv_b64", crypto::kGcmIvBytes);
@@ -197,6 +214,7 @@ void registerRoutes(http::HttpRouter& router,
         input.key_wrap_iv = *key_wrap_iv;
         input.key_wrap_tag = *key_wrap_tag;
 
+        // Server chỉ lưu ciphertext, IV, tag và wrapped_key (không bao giờ nhận plaintext hay Master Key).
         try {
             const std::string note_id = note_store.createNote(session->username, input);
             return http::HttpResponse::json(
@@ -244,6 +262,7 @@ void registerRoutes(http::HttpRouter& router,
                    if (it == req.path_params.end() || !NoteStore::isValidNoteId(it->second)) {
                        return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
                    }
+                   // Chỉ chủ sở hữu mới truy xuất được đầy đủ ciphertext kèm wrapped_key để giải mã.
                    const auto note = note_store.getNoteForOwner(session->username, it->second);
                    if (!note.has_value()) {
                        return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
@@ -285,8 +304,10 @@ void registerRoutes(http::HttpRouter& router,
                        200, nlohmann::json{{"ok", true}, {"message", "Đã xóa ghi chú."}});
                });
 
-    // Part 3 - E2EE (X25519 Diffie-Hellman + AES-256-GCM)
-    // Đăng ký hoặc cập nhật khóa công khai X25519 32-byte của người dùng đang đăng nhập.
+    // ========================================================================
+    // PHẦN 3: CHIA SẺ ĐẦU-CUỐI E2EE (X25519 Diffie-Hellman + AES-256-GCM)
+    // ========================================================================
+    // PUT /api/v1/e2ee/public-key — Đăng ký/cập nhật khóa công khai X25519 (32B) của người dùng.
     router.put("/api/v1/e2ee/public-key", [&auth, &auth_mu, &db](const http::HttpRequest& req) {
         const auto session = verifyBearer(req, auth, auth_mu);
         if (!session.has_value()) {
@@ -385,6 +406,7 @@ void registerRoutes(http::HttpRouter& router,
                     400, "INVALID_INPUT", "Thiếu hoặc sai định dạng gói khóa E2EE.");
             }
 
+            // Xác minh người gửi là chủ ghi chú và người nhận đã đăng ký khóa công khai X25519 (chặn tự chia sẻ).
             if (!NoteStore::isValidNoteId(note_id) ||
                 !note_store.isOwner(session->username, note_id)) {
                 return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
@@ -454,6 +476,7 @@ void registerRoutes(http::HttpRouter& router,
                 return http::HttpResponse::error(
                     404, "NOT_FOUND", "Không tìm thấy chia sẻ E2EE.");
             }
+            // Trả 404 thống nhất nếu không tồn tại hoặc người gọi không phải sender/recipient (chống dò share_id).
             const auto share = db.getE2eeShareById(it->second);
             if (!share.has_value() ||
                 (share->recipient_username != session->username &&
@@ -512,8 +535,10 @@ void registerRoutes(http::HttpRouter& router,
                 200, nlohmann::json{{"ok", true}, {"message", "Đã thu hồi chia sẻ E2EE."}});
         });
 
-    // Part 4 - Time-sensitive Zero-Knowledge Share URLs
-    // Tạo liên kết chia sẻ tạm thời mới (TTL, max_views, require_auth) và trả `share_url_base` chưa gồm #k=.
+    // ========================================================================
+    // PHẦN 4: URL CHIA SẺ TẠM THỜI ZERO-KNOWLEDGE (Time-Sensitive Share URLs)
+    // ========================================================================
+    // POST /api/v1/shares — Tạo liên kết chia sẻ (TTL, max_views, require_auth); trả URL chưa gồm `#k=`.
     router.post("/api/v1/shares", [&auth, &auth_mu, &share_service](const http::HttpRequest& req) {
         const auto session = verifyBearer(req, auth, auth_mu);
         if (!session.has_value()) {
@@ -550,6 +575,7 @@ void registerRoutes(http::HttpRouter& router,
             input.require_auth = body.at("require_auth").get<bool>();
         }
 
+        // Chuyển kiểm tra quyền sở hữu, TTL, max_views và sinh share_id 128-bit cho ShareService.
         const auto res = share_service.createShare(session->username, input);
         if (!res.ok()) {
             return mapShareError(res.error, res.message);
@@ -600,7 +626,7 @@ void registerRoutes(http::HttpRouter& router,
                        return http::HttpResponse::error(404, "NOT_FOUND",
                                                         "Không tìm thấy liên kết chia sẻ.");
                    }
-                   // Cho phép cả khách chưa đăng nhập lẫn người dùng có JWT hợp lệ.
+                   // Cho phép cả khách chưa đăng nhập lẫn người dùng có JWT; ShareService tự kiểm tra require_auth.
                    const auto session = verifyBearer(req, auth, auth_mu);
                    const auto res = share_service.accessShare(it->second, session);
                    if (!res.ok()) {

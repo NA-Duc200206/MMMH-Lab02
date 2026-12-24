@@ -1,3 +1,9 @@
+// ============================================================================
+// File: cli.cpp — Giao diện dòng lệnh (Phần 3 — Giao diện điều khiển)
+// Vai trò: Hiển thị menu tương tác cho khách (đăng ký/đăng nhập/mở link chia sẻ)
+//          và người dùng đã đăng nhập (CRUD ghi chú, URL chia sẻ, E2EE) thông qua
+//          interface trừu tượng `NoteService`.
+// ============================================================================
 #include "cli.h"
 #include <iostream>
 #ifdef _WIN32
@@ -14,6 +20,7 @@ struct InputClosed
 {
 };
 
+// Đọc một dòng từ stdin, ném InputClosed khi gặp EOF và cắt ký tự '\r' (CRLF).
 std::string ask(const std::string &prompt)
 {
     std::cout << prompt << std::flush;
@@ -25,7 +32,13 @@ std::string ask(const std::string &prompt)
     return line;
 }
 
-// Nhập mật khẩu mà không hiện ký tự trên màn hình.
+// ----------------------------------------------------------------------------
+// askPassword
+// - Cơ chế: Tạm tắt echo trên console (Windows: xóa cờ `ENABLE_ECHO_INPUT`;
+//           POSIX: xóa cờ `ECHO` qua `termios`) để không lộ mật khẩu trên màn hình.
+// - Bảo mật / Lưu ý: Lambda `restore()` luôn khôi phục trạng thái terminal kể cả
+//                    khi gặp EOF hoặc ném ngoại lệ `InputClosed`.
+// ----------------------------------------------------------------------------
 std::string askPassword()
 {
 #ifdef _WIN32
@@ -69,6 +82,7 @@ std::string askPassword()
     return pass;
 }
 
+// Đọc số nguyên dương tối đa 6 chữ số để tránh tràn số khi chuyển bằng std::stoi.
 int askPositive(const std::string &prompt)
 {
     while (true)
@@ -95,7 +109,7 @@ void listNotes(const NoteService &s)
         std::cout << "  " << n.id << " | " << n.name << (n.shared ? " | đang chia sẻ" : "") << '\n';
 }
 
-// Trả về false khi người dùng chọn thoát.
+// Menu dành cho khách chưa đăng nhập; trả về false khi người dùng chọn 0 (Thoát).
 bool guestMenu(NoteService &s)
 {
     std::cout << "\n=== GHI CHÚ BẢO MẬT ===\n"
@@ -121,6 +135,7 @@ bool guestMenu(NoteService &s)
     return true;
 }
 
+// Menu chính sau khi đã đăng nhập: gom đủ thao tác Phần 2 (1-4), Phần 4 (5-7) và Phần 3 E2EE (8-9).
 void userMenu(NoteService &s)
 {
     std::cout << "\n=== Xin chào, " << s.currentUser()
@@ -174,6 +189,7 @@ void userMenu(NoteService &s)
 }
 } // namespace
 
+// Vòng lặp chính của CLI: bật UTF-8 trên Windows, điều phối menu khách/người dùng và bắt EOF qua InputClosed.
 void runCli(NoteService &s)
 {
 #ifdef _WIN32

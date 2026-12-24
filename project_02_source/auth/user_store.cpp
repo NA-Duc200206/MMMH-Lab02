@@ -1,9 +1,17 @@
+// ============================================================================
+// File: user_store.cpp — Phần 1: Lưu trữ SQLite cho tài khoản & token thu hồi
+// Vai trò: Quản lý bảng `users` (hash Argon2id, bộ đếm đăng nhập sai, khóa tạm)
+//          và bảng `revoked_tokens` (danh sách `jti` đã đăng xuất).
+// Bảo mật cốt lõi: 100% truy vấn dùng prepared statement qua lớp RAII `Stmt`
+//                  để chống hoàn toàn SQL Injection.
+// ============================================================================
 #include "user_store.h"
 #include <sqlite3.h>
 #include <stdexcept>
 
 namespace
 {
+// Lớp RAII bọc sqlite3_stmt: dùng prepared statement chống SQL injection và tự gọi sqlite3_finalize.
 class Stmt
 {
   public:
@@ -50,6 +58,12 @@ class Stmt
 };
 } // namespace
 
+// ----------------------------------------------------------------------------
+// UserStore (constructor)
+// - Cấu hình SQLite: `busy_timeout = 5000ms`, `foreign_keys = ON`, `journal_mode = WAL`
+//   (cho phép đọc/ghi đồng thời giữa Auth và các bảng nghiệp vụ khác trên cùng file DB).
+// - Ràng buộc: `username` dùng `COLLATE NOCASE` để chặn trùng tên khác hoa/thường.
+// ----------------------------------------------------------------------------
 UserStore::UserStore(const std::string &dbPath)
 {
     if (sqlite3_open_v2(dbPath.c_str(), &db_, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) != SQLITE_OK)
@@ -133,6 +147,7 @@ void UserStore::updatePasswordHash(const std::string &username, const std::strin
     s.run();
 }
 
+// Ghi nhận 1 lần đăng nhập sai; tự đặt `locked_until` và reset bộ đếm nếu đạt ngưỡng `maxAttempts`.
 void UserStore::registerFailedLogin(const std::string &username, int maxAttempts, long long lockSeconds,
                                     long long now)
 {

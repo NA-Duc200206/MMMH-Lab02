@@ -1,3 +1,9 @@
+// ============================================================================
+// File: note_store.cpp — Phần 2: Lưu trữ ghi chú mã hóa Zero-Knowledge
+// Vai trò: Kết hợp SQLite (metadata, IV, tag, `wrapped_key`) và hệ thống tệp
+//          (lưu ciphertext thô tại `storage/<note_id>.bin`) giúp tối ưu I/O cho
+//          file lớn và tách biệt dữ liệu nhị phân khỏi cơ sở dữ liệu.
+// ============================================================================
 #include "server/note_store.h"
 
 #include "common/crypto_utils.h"
@@ -33,6 +39,12 @@ NoteStore::NoteStore(ServerDb& db, std::filesystem::path storage_dir)
     std::filesystem::create_directories(storage_dir_);
 }
 
+// ----------------------------------------------------------------------------
+// isValidNoteId
+// - Cơ chế: Whitelist ký tự URL-safe `[A-Za-z0-9_-]`, độ dài 1..64.
+// - Bảo mật: Chặn hoàn toàn tấn công Path Traversal (`../`, `/`, `\`) khi ghép
+//            `note_id` thành đường dẫn file `storage/<note_id>.bin`.
+// ----------------------------------------------------------------------------
 bool NoteStore::isValidNoteId(const std::string& note_id) {
     if (note_id.empty() || note_id.size() > 64) return false;
     for (unsigned char ch : note_id) {
@@ -67,13 +79,21 @@ std::optional<std::vector<std::uint8_t>> NoteStore::readFileBytes(
     return data;
 }
 
+// ----------------------------------------------------------------------------
+// createNote
+// - Cơ chế: Ghi file ciphertext ra đĩa TRƯỚC -> chèn bản ghi DB -> nếu DB lỗi
+//           thì rollback xóa file mồ côi vừa tạo (tránh rác dữ liệu trên đĩa).
+// - Lưu ý: Server không lưu plaintext hay Master Key; chỉ lưu ciphertext & wrapped_key.
+// ----------------------------------------------------------------------------
 std::string NoteStore::createNote(const std::string& owner_username,
                                   const CreateNoteInput& input,
                                   std::int64_t now_unix) {
+    // Bước 1: Sinh note_id ngẫu nhiên 72-bit (12 ký tự Base64URL an toàn làm tên file).
     const std::string note_id = crypto::toBase64Url(crypto::randomBytes(9));  // 12 chars
     const std::filesystem::path blob_path = blobPathFor(note_id);
     const std::string path_str = blob_path.string();
 
+    // Bước 2: Ghi file ciphertext vật lý ra đĩa; xóa ngay file nếu quá trình ghi lỗi.
     {
         std::ofstream ofs(blob_path, std::ios::binary | std::ios::trunc);
         if (!ofs.is_open()) {
@@ -92,6 +112,7 @@ std::string NoteStore::createNote(const std::string& owner_username,
         }
     }
 
+    // Bước 3: Chèn metadata và wrapped_key vào SQLite dưới mutex; nếu lỗi DB thì xóa file mồ côi vừa tạo.
     try {
         std::lock_guard<std::mutex> lock(db_.mutex());
         StmtGuard guard;
@@ -107,6 +128,7 @@ std::string NoteStore::createNote(const std::string& owner_username,
                                      std::string(sqlite3_errmsg(db_.handle())));
         }
 
+        // Dùng địa chỉ byte giả `kEmpty` khi vector rỗng để SQLite lưu BLOB rỗng thay vì NULL.
         const auto bindBlob = [&](int idx, const std::vector<std::uint8_t>& v) {
             static const std::uint8_t kEmpty = 0;
             sqlite3_bind_blob(guard.stmt,
@@ -146,6 +168,11 @@ std::string NoteStore::createNote(const std::string& owner_username,
     return note_id;
 }
 
+// ----------------------------------------------------------------------------
+// listNotesByOwner
+// - Cơ chế: Trả metadata các ghi chú của chủ sở hữu kèm cờ `has_active_share`
+//           tính động bằng subquery `EXISTS` (so khớp cả status, expires_at và max_views).
+// ----------------------------------------------------------------------------
 std::vector<StoredNoteMeta> NoteStore::listNotesByOwner(const std::string& owner_username,
                                                         std::int64_t now_unix) const {
     std::lock_guard<std::mutex> lock(db_.mutex());
@@ -190,10 +217,17 @@ std::vector<StoredNoteMeta> NoteStore::listNotesByOwner(const std::string& owner
     return result;
 }
 
+// ----------------------------------------------------------------------------
+// getNoteForOwner
+// - Đầu vào: `owner_username` (từ JWT) và `note_id`.
+// - Bảo mật / Hiệu năng: Ràng buộc chủ sở hữu trong SQL WHERE; nhả `db_.mutex()`
+//                        trước khi đọc file ciphertext từ đĩa để không chặn DB.
+// ----------------------------------------------------------------------------
 std::optional<StoredNoteFull> NoteStore::getNoteForOwner(const std::string& owner_username,
                                                          const std::string& note_id) const {
     if (!isValidNoteId(note_id)) return std::nullopt;
 
+    // Bước 1: Truy vấn metadata và đường dẫn file trong phạm vi giữ db_.mutex().
     StoredNoteFull note;
     std::string ciphertext_path;
     {
@@ -230,6 +264,7 @@ std::optional<StoredNoteFull> NoteStore::getNoteForOwner(const std::string& owne
         note.updated_at = sqlite3_column_int64(guard.stmt, 11);
     }
 
+    // Bước 2: Đọc file ciphertext NGOÀI db_.mutex() để không chặn các truy vấn DB khác khi file lớn.
     auto bytes = readFileBytes(ciphertext_path);
     if (!bytes.has_value()) {
         return std::nullopt;
@@ -238,9 +273,15 @@ std::optional<StoredNoteFull> NoteStore::getNoteForOwner(const std::string& owne
     return note;
 }
 
+// ----------------------------------------------------------------------------
+// getNoteBlobById (dùng cho Phần 3 & Phần 4)
+// - Bảo mật: CỐ Ý không trả `wrapped_key`, `key_wrap_iv`, `key_wrap_tag` để người
+//            nhận chia sẻ không thể thu thập metadata khóa riêng của chủ sở hữu.
+// ----------------------------------------------------------------------------
 std::optional<SharedNoteBlob> NoteStore::getNoteBlobById(const std::string& note_id) const {
     if (!isValidNoteId(note_id)) return std::nullopt;
 
+    // Bước 1: Truy vấn blob metadata và ciphertext_path trong mutex (KHÔNG lấy wrapped_key cho luồng chia sẻ).
     SharedNoteBlob blob;
     std::string ciphertext_path;
     {
@@ -266,6 +307,7 @@ std::optional<SharedNoteBlob> NoteStore::getNoteBlobById(const std::string& note
         blob.auth_tag = readBlobColumn(guard.stmt, 4);
     }
 
+    // Bước 2: Đọc file ciphertext NGOÀI db_.mutex() để tối ưu khả năng phục vụ đồng thời.
     auto bytes = readFileBytes(ciphertext_path);
     if (!bytes.has_value()) {
         return std::nullopt;
@@ -305,6 +347,11 @@ bool NoteStore::isOwner(const std::string& owner_username, const std::string& no
     return sqlite3_step(guard.stmt) == SQLITE_ROW;
 }
 
+// ----------------------------------------------------------------------------
+// deleteNote
+// - Cơ chế: Kiểm tra chủ sở hữu -> xóa bản ghi DB (SQLite tự `ON DELETE CASCADE`
+//           sang `share_links` và `e2ee_shares`) -> nhả mutex rồi mới xóa file trên đĩa.
+// ----------------------------------------------------------------------------
 bool NoteStore::deleteNote(const std::string& owner_username, const std::string& note_id) {
     if (!isValidNoteId(note_id)) return false;
 
@@ -312,6 +359,7 @@ bool NoteStore::deleteNote(const std::string& owner_username, const std::string&
     bool deleted = false;
     {
         std::lock_guard<std::mutex> lock(db_.mutex());
+        // Bước 1: Xác minh chủ sở hữu và lấy đường dẫn file ciphertext cần xóa.
         {
             StmtGuard sel;
             if (sqlite3_prepare_v2(
@@ -332,6 +380,7 @@ bool NoteStore::deleteNote(const std::string& owner_username, const std::string&
             ciphertext_path = readTextColumn(sel.stmt, 0);
         }
 
+        // Bước 2: Xóa bản ghi trong bảng notes (SQLite tự ON DELETE CASCADE sang share_links và e2ee_shares).
         StmtGuard del;
         if (sqlite3_prepare_v2(db_.handle(),
                                "DELETE FROM notes WHERE note_id = ? AND owner_username = ?;",
@@ -349,6 +398,7 @@ bool NoteStore::deleteNote(const std::string& owner_username, const std::string&
         }
     }
 
+    // Bước 3: Nhả mutex rồi mới xóa file vật lý trên đĩa.
     if (deleted && !ciphertext_path.empty()) {
         std::error_code ec;
         std::filesystem::remove(ciphertext_path, ec);

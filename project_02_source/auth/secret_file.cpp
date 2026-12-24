@@ -1,3 +1,8 @@
+// ============================================================================
+// File: secret_file.cpp — Phần 1: Quản lý tệp khóa bí mật phía server
+// Vai trò: Đọc hoặc khởi tạo nguyên tử các khóa bí mật của server (`pepper.key`,
+//          `jwt.key`) với quyền truy cập nghiêm ngặt `0600` (chỉ chủ sở hữu).
+// ============================================================================
 #include "secret_file.h"
 #include <cerrno>
 #include <cstring>
@@ -14,6 +19,7 @@ namespace
     throw std::runtime_error(what + ": " + path + " (" + std::strerror(errno) + ")");
 }
 
+// Ghi toàn bộ `n` byte ra file descriptor `fd`, tự lặp lại nếu bị ngắt bởi tín hiệu (EINTR).
 bool writeAll(int fd, const char *data, std::size_t n)
 {
     while (n > 0)
@@ -32,11 +38,21 @@ bool writeAll(int fd, const char *data, std::size_t n)
 }
 } // namespace
 
+// ----------------------------------------------------------------------------
+// loadOrCreateSecretFile
+// - Cơ chế:
+//   * Nhánh 1 (đã có tệp): mở với `O_CLOEXEC`, dùng `fstat` kiểm tra mask `077`
+//     (từ chối nếu group/other có quyền đọc/ghi), kiểm tra đủ độ dài tối thiểu rồi đọc hết.
+//   * Nhánh 2 (chưa có tệp): sinh khóa bằng CSPRNG `randombytes_buf` và tạo tệp
+//     nguyên tử bằng cờ `O_CREAT | O_EXCL` với quyền `0600` (chống race condition).
+// - Đầu vào: Đường dẫn `path` và số byte tối thiểu `bytes`.
+// ----------------------------------------------------------------------------
 std::string loadOrCreateSecretFile(const std::string &path, std::size_t bytes)
 {
     if (sodium_init() < 0)
         throw std::runtime_error("Không khởi tạo được libsodium");
 
+    // Nhánh 1 (tệp đã tồn tại): kiểm tra quyền bắt buộc 0600, đủ độ dài tối thiểu và đọc trọn nội dung (xử lý EINTR).
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd >= 0)
     {
@@ -48,6 +64,7 @@ std::string loadOrCreateSecretFile(const std::string &path, std::size_t bytes)
             ::close(fd);
             fail("Không đọc được thông tin tệp bí mật", path);
         }
+        // Chặn tệp có quyền đọc/ghi cho group hoặc other ((st_mode & 077) != 0).
         if ((st.st_mode & 077) != 0)
         {
             ::close(fd);
@@ -78,6 +95,7 @@ std::string loadOrCreateSecretFile(const std::string &path, std::size_t bytes)
     if (errno != ENOENT)
         fail("Không mở được tệp bí mật", path);
 
+    // Nhánh 2 (chưa tồn tại): sinh khóa ngẫu nhiên bằng randombytes_buf rồi tạo tệp nguyên tử O_CREAT|O_EXCL quyền 0600.
     std::string secret(bytes, '\0');
     randombytes_buf(&secret[0], secret.size());
 

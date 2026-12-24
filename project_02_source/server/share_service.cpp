@@ -1,3 +1,11 @@
+// ============================================================================
+// File: share_service.cpp — Phần 4: Kiểm soát thời gian truy cập (Zero-Knowledge)
+// Vai trò: Quản lý vòng đời URL chia sẻ tạm thời gồm tạo link (ID 128-bit),
+//          kiểm tra hạn TTL ở server, giới hạn lượt xem `max_views` nguyên tử,
+//          cờ yêu cầu đăng nhập `require_auth`, thu hồi chủ động và dọn dẹp lười.
+// Bảo mật cốt lõi: Khóa giải mã nằm ở URL fragment `#k=` (chỉ client biết);
+//                  thời điểm hết hạn `expires_at` lưu ở server làm nguồn chân lý.
+// ============================================================================
 #include "server/share_service.h"
 
 #include "common/crypto_utils.h"
@@ -107,6 +115,7 @@ void markShareStatus(sqlite3* db,
 
 }  // namespace
 
+// Ghép URL chia sẻ gốc phía server (KHÔNG chứa khóa `#k=`).
 std::string buildShareUrlBase(std::string_view base_url,
                               std::string_view share_id,
                               std::int64_t expires_at) {
@@ -121,6 +130,7 @@ std::string buildShareUrlBase(std::string_view base_url,
     return out;
 }
 
+// Ghép fragment khóa `#k=<key_b64url>` vào URL (chỉ được gọi phía client).
 std::string appendKeyFragment(std::string_view share_url_base, std::string_view key_b64url) {
     std::string out = stripFragment(share_url_base);
     out += "#k=";
@@ -128,12 +138,20 @@ std::string appendKeyFragment(std::string_view share_url_base, std::string_view 
     return out;
 }
 
+// Cắt bỏ toàn bộ phần `#fragment` khỏi URL trước khi gửi HTTP request lên server.
 std::string stripFragment(std::string_view full_url) {
     const std::size_t hash_pos = full_url.find('#');
     if (hash_pos == std::string_view::npos) return std::string(full_url);
     return std::string(full_url.substr(0, hash_pos));
 }
 
+// ----------------------------------------------------------------------------
+// parseShareUrl
+// - Cơ chế: Phân tích và kiểm tra chặt 4 thành phần URL chia sẻ:
+//           (1) fragment `#k=<Base64URL>` (tùy chọn), (2) scheme `http`/`https`,
+//           (3) host[:port] hợp lệ, (4) path `/api/v1/shares/<id>` và `?exp=<dương>`.
+// - Bảo mật: Từ chối khoảng trắng, ký tự điều khiển và `share_id` sai whitelist.
+// ----------------------------------------------------------------------------
 std::optional<ShareUrlParts> parseShareUrl(std::string_view full_url) {
     if (full_url.empty()) return std::nullopt;
     for (unsigned char ch : full_url) {
@@ -207,10 +225,18 @@ std::optional<ShareUrlParts> parseShareUrl(std::string_view full_url) {
 ShareService::ShareService(ServerDb& db, NoteStore& note_store, std::string base_url)
     : db_(db), note_store_(note_store), base_url_(std::move(base_url)) {}
 
+// ----------------------------------------------------------------------------
+// createShare
+// - Cơ chế: Sinh `share_id` ngẫu nhiên 128-bit (không đoán được) và lưu
+//           `expires_at = now + ttl_seconds` tại server làm nguồn chân lý duy nhất.
+// - Lưu ý đồng thời: Phải kiểm tra `noteExists`/`isOwner` TRƯỚC khi khóa `db_.mutex()`
+//                    để tránh deadlock vì `std::mutex` không hỗ trợ khóa đệ quy.
+// ----------------------------------------------------------------------------
 ShareResult<CreateShareOutput> ShareService::createShare(
     const std::string& owner_username,
     const CreateShareInput& input,
     std::int64_t now_unix) {
+    // Bước 1: Kiểm tra đầu vào hợp lệ (note_id, ttl_seconds 1s..30 ngày, max_views >= 0).
     if (!NoteStore::isValidNoteId(input.note_id)) {
         return ShareResult<CreateShareOutput>::fail(ShareError::InvalidInput,
                                                     "note_id không hợp lệ.");
@@ -224,7 +250,7 @@ ShareResult<CreateShareOutput> ShareService::createShare(
                                                     "max_views không được âm.");
     }
 
-    // Kiểm tra quyền sở hữu TRƯỚC khi khóa db_.mutex() (tránh deadlock vì mutex không đệ quy).
+    // Bước 2: Kiểm tra tồn tại & quyền sở hữu TRƯỚC khi khóa db_.mutex() (tránh deadlock vì mutex không đệ quy).
     if (!note_store_.noteExists(input.note_id)) {
         return ShareResult<CreateShareOutput>::fail(ShareError::NotFound,
                                                     "Không tìm thấy ghi chú.");
@@ -234,9 +260,11 @@ ShareResult<CreateShareOutput> ShareService::createShare(
             ShareError::Forbidden, "Bạn không có quyền chia sẻ ghi chú này.");
     }
 
+    // Bước 3: Sinh share_id ngẫu nhiên 128-bit và tính expires_at theo đồng hồ server.
     const std::string share_id = crypto::toBase64Url(crypto::randomBytes(16));  // 128-bit -> 22 chars
     const std::int64_t expires_at = now_unix + input.ttl_seconds;
 
+    // Bước 4: Lưu bản ghi ACTIVE vào bảng share_links và trả share_url_base (chưa kèm khóa #k=).
     try {
         std::lock_guard<std::mutex> lock(db_.mutex());
         StmtGuard guard;
@@ -312,10 +340,22 @@ ShareResult<std::vector<ShareListItem>> ShareService::listShares(
     return ShareResult<std::vector<ShareListItem>>::success(std::move(items));
 }
 
+// ----------------------------------------------------------------------------
+// accessShare
+// - Thứ tự kiểm tra bảo mật:
+//   (1) Whitelist `share_id` và nạp bản ghi trong mutex.
+//   (2) Kiểm tra `require_auth` TRƯỚC khi trừ lượt xem (chống khách làm cạn `max_views`).
+//   (3) Từ chối ngay nếu trạng thái đã là `REVOKED` / `EXPIRED` / `EXHAUSTED` (HTTP 410).
+//   (4) Lazy-expire nếu quá hạn `expires_at` hoặc chạm `max_views`.
+//   (5) Thực thi `UPDATE` có điều kiện nguyên tử chống race condition khi nhiều luồng
+//       cùng mở link `max_views = 1` (chỉ đúng 1 request thấy `sqlite3_changes == 1`).
+//   (6) Nhả mutex rồi mới đọc ciphertext blob (không kèm `wrapped_key`) từ `NoteStore`.
+// ----------------------------------------------------------------------------
 ShareResult<AccessShareOutput> ShareService::accessShare(
     const std::string& share_id,
     const std::optional<Session>& session,
     std::int64_t now_unix) {
+    // Bước 1: Kiểm tra định dạng share_id (whitelist ký tự URL-safe).
     if (!isValidShareIdChars(share_id)) {
         return ShareResult<AccessShareOutput>::fail(ShareError::NotFound,
                                                     "Liên kết chia sẻ không tồn tại.");
@@ -333,6 +373,7 @@ ShareResult<AccessShareOutput> ShareService::accessShare(
         std::int64_t current_views = 0;
         bool require_auth = false;
 
+        // Truy vấn trạng thái hiện tại của bản ghi share_links trong mutex.
         {
             StmtGuard sel;
             const char* sql = R"SQL(
@@ -358,12 +399,13 @@ ShareResult<AccessShareOutput> ShareService::accessShare(
             require_auth = (sqlite3_column_int(sel.stmt, 5) != 0);
         }
 
-        // Kiểm tra đăng nhập TRƯỚC khi trừ lượt xem.
+        // Bước 2: Kiểm tra require_auth TRƯỚC khi trừ lượt xem (tránh khách chưa đăng nhập làm hao hụt max_views).
         if (require_auth && !session.has_value()) {
             return ShareResult<AccessShareOutput>::fail(
                 ShareError::Unauthorized, "Liên kết này yêu cầu đăng nhập trước khi mở.");
         }
 
+        // Bước 3: Từ chối ngay nếu trạng thái đã là REVOKED / EXPIRED / EXHAUSTED.
         if (status == "REVOKED") {
             return ShareResult<AccessShareOutput>::fail(ShareError::GoneRevoked,
                                                         "Liên kết chia sẻ đã bị thu hồi.");
@@ -377,7 +419,7 @@ ShareResult<AccessShareOutput> ShareService::accessShare(
                 ShareError::GoneExhausted, "Liên kết chia sẻ đã hết lượt truy cập.");
         }
 
-        // Lazy cleanup khi hết hạn.
+        // Bước 4: Lazy-expire nếu đã quá expires_at hoặc đã chạm max_views, đồng bộ trạng thái xuống DB.
         if (now_unix >= expires_at) {
             markShareStatus(db_.handle(), share_id, "EXPIRED");
             return ShareResult<AccessShareOutput>::fail(ShareError::GoneExpired,
@@ -389,7 +431,8 @@ ShareResult<AccessShareOutput> ShareService::accessShare(
                 ShareError::GoneExhausted, "Liên kết chia sẻ đã hết lượt truy cập.");
         }
 
-        // Atomic conditional UPDATE chống race condition khi nhiều request truy cập cùng lúc.
+        // Bước 5: UPDATE có điều kiện nguyên tử tăng current_views và chuyển EXHAUSTED ngay ở lượt cuối;
+        // kiểm tra sqlite3_changes == 1 để chống race condition khi nhiều request truy cập đồng thời.
         {
             StmtGuard upd;
             const char* sql = R"SQL(
@@ -428,7 +471,7 @@ ShareResult<AccessShareOutput> ShareService::accessShare(
         }
     }
 
-    // Đọc file ciphertext NGOÀI db_.mutex().
+    // Bước 6: Nhả db_.mutex() rồi mới đọc file ciphertext blob (không kèm wrapped_key) từ NoteStore.
     auto blob = note_store_.getNoteBlobById(note_id);
     if (!blob.has_value()) {
         return ShareResult<AccessShareOutput>::fail(ShareError::NotFound,
@@ -446,6 +489,11 @@ ShareResult<AccessShareOutput> ShareService::accessShare(
     return ShareResult<AccessShareOutput>::success(std::move(out));
 }
 
+// ----------------------------------------------------------------------------
+// revokeShare
+// - Cơ chế: Ưu tiên thu hồi theo `share_id`; nếu không khớp thì thử theo `note_id`
+//           để đóng toàn bộ liên kết `ACTIVE` của ghi chú đó (luôn kiểm tra chủ sở hữu).
+// ----------------------------------------------------------------------------
 ShareResult<bool> ShareService::revokeShare(const std::string& owner_username,
                                             const std::string& share_id_or_note_id,
                                             std::int64_t now_unix) {
@@ -455,7 +503,7 @@ ShareResult<bool> ShareService::revokeShare(const std::string& owner_username,
 
     std::lock_guard<std::mutex> lock(db_.mutex());
 
-    // 1. Thử khớp theo share_id trước.
+    // Bước 1: Ưu tiên khớp theo share_id (xác minh đúng chủ sở hữu rồi đánh dấu REVOKED).
     {
         StmtGuard sel;
         if (sqlite3_prepare_v2(db_.handle(),
@@ -477,7 +525,7 @@ ShareResult<bool> ShareService::revokeShare(const std::string& owner_username,
         }
     }
 
-    // 2. Nếu không phải share_id, thử khớp theo note_id (thu hồi mọi link ACTIVE của ghi chú đó).
+    // Bước 2: Nếu không khớp share_id, thử theo note_id để thu hồi toàn bộ link ACTIVE của ghi chú đó.
     {
         StmtGuard sel_note;
         if (sqlite3_prepare_v2(db_.handle(),
@@ -522,6 +570,7 @@ ShareResult<bool> ShareService::revokeShare(const std::string& owner_username,
     return ShareResult<bool>::fail(ShareError::NotFound, "Không tìm thấy liên kết hoặc ghi chú.");
 }
 
+// Xóa hẳn các bản ghi share_links đã hết hạn, hết lượt hoặc bị thu hồi khỏi DB.
 std::size_t ShareService::cleanupExpired(std::int64_t now_unix) {
     std::lock_guard<std::mutex> lock(db_.mutex());
     StmtGuard del;
