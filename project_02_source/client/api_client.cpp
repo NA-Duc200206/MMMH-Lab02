@@ -1,3 +1,9 @@
+// ============================================================================
+// File: api_client.cpp — Tầng giao tiếp HTTP phía Client (libcurl)
+// Vai trò: Bao đóng các lời gọi GET/POST/PUT/DELETE tới REST API của server,
+//          tự động gắn header JSON / Bearer JWT và cắt bỏ `#fragment` trước khi
+//          gửi request để bảo vệ tính chất Zero-Knowledge của URL chia sẻ.
+// ============================================================================
 #include "client/api_client.h"
 
 #include <curl/curl.h>
@@ -31,6 +37,12 @@ ApiClient::ApiClient(std::string base_url) : base_url_(std::move(base_url)) {
     ensureCurlInitialized();
 }
 
+// ----------------------------------------------------------------------------
+// resolveAndStripUrl
+// - Cơ chế: Ghép `base_url_` nếu truyền đường dẫn tương đối và luôn cắt bỏ `#...`.
+// - Bảo mật: Là lớp phòng vệ thứ 2 ở tầng transport đảm bảo khóa `#k=` không bao
+//            giờ lọt ra khỏi máy client khi gửi HTTP request.
+// ----------------------------------------------------------------------------
 std::string ApiClient::resolveAndStripUrl(std::string_view url_or_path) const {
     // Luôn cắt URL fragment (#...) trước khi gửi qua HTTP (Zero-Knowledge).
     const std::size_t hash_pos = url_or_path.find('#');
@@ -67,6 +79,12 @@ ApiResponse ApiClient::del(std::string_view url_or_path,
     return request("DELETE", url_or_path, "", bearer_token);
 }
 
+// ----------------------------------------------------------------------------
+// request
+// - Cơ chế: Khởi tạo `CURL*`, đặt URL đã cắt fragment, timeout 30s, header
+//           `Content-Type: application/json` và `Authorization: Bearer <token>`.
+// - Lưu ý: Luôn giải phóng `curl_slist` và `CURL*` trước khi trả `ApiResponse`.
+// ----------------------------------------------------------------------------
 ApiResponse ApiClient::request(std::string_view method,
                                std::string_view url_or_path,
                                std::string_view json_body,
@@ -97,6 +115,7 @@ ApiResponse ApiClient::request(std::string_view method,
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     }
 
+    // POST dùng CURLOPT_POST; các method khác (PUT/DELETE) dùng CURLOPT_CUSTOMREQUEST.
     std::string method_str(method);
     std::string body_copy(json_body);
     if (method_str == "POST") {
@@ -118,6 +137,7 @@ ApiResponse ApiClient::request(std::string_view method,
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.status_code);
     }
 
+    // Giải phóng danh sách header và handle CURL trước khi trả về.
     if (headers != nullptr) curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
     return response;

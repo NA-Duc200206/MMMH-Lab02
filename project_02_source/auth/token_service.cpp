@@ -1,3 +1,10 @@
+// ============================================================================
+// File: token_service.cpp — Phần 1: Xác thực người dùng (Phiên đăng nhập JWT HS256)
+// Vai trò: Phát hành và xác thực JWT HS256 (`header.payload.signature`) tự cài đặt
+//          nghiêm ngặt trên libsodium (HMAC-SHA256 + Base64URL không padding).
+// Bảo mật cốt lõi: Cố định header chặn `alg:none`, so sánh chữ ký constant-time
+//                  bằng `sodium_memcmp`, và gắn `jti` 128-bit để thu hồi từng phiên.
+// ============================================================================
 #include "token_service.h"
 #include <cstdlib>
 #include <cstring>
@@ -90,6 +97,11 @@ long long TokenService::systemClock()
     return static_cast<long long>(std::time(nullptr));
 }
 
+// ----------------------------------------------------------------------------
+// TokenService (constructor)
+// - Đầu vào: `secret` (>= 32 byte), thời gian sống `ttlSeconds` (> 0), hàm `clock`.
+// - Cơ chế: Băm `secret` qua BLAKE2b thành khóa ký HS256 32B và mã hóa sẵn `headerB64_`.
+// ----------------------------------------------------------------------------
 TokenService::TokenService(const std::string &secret, long long ttlSeconds, Clock clock)
     : ttl_(ttlSeconds), clock_(std::move(clock))
 {
@@ -106,12 +118,14 @@ TokenService::TokenService(const std::string &secret, long long ttlSeconds, Cloc
     headerB64_ = b64Encode(std::string(kHeaderJson));
 }
 
+// Xóa sạch khóa ký HMAC khỏi RAM khi hủy đối tượng.
 TokenService::~TokenService()
 {
     if (!key_.empty())
         sodium_memzero(&key_[0], key_.size());
 }
 
+// Ký HMAC-SHA256 lên chuỗi `Base64URL(header).Base64URL(payload)`.
 std::string TokenService::sign(const std::string &signingInput) const
 {
     unsigned char mac[crypto_auth_hmacsha256_BYTES];
@@ -120,16 +134,25 @@ std::string TokenService::sign(const std::string &signingInput) const
     return std::string(reinterpret_cast<char *>(mac), sizeof mac);
 }
 
+// ----------------------------------------------------------------------------
+// issue
+// - Cơ chế: Sinh `jti` ngẫu nhiên 128-bit, dựng payload JSON (`sub`, `iat`, `exp`, `jti`)
+//           và ký HS256 tạo chuỗi JWT `header.payload.signature`.
+// - Bảo mật: `jti` đảm bảo mỗi phiên đăng nhập có mã định danh duy nhất để thu hồi khi logout.
+// ----------------------------------------------------------------------------
 std::string TokenService::issue(const std::string &subject) const
 {
+    // Bước 1: Kiểm tra ký tự hợp lệ của `subject` (tránh chèn ký tự phá vỡ JSON payload).
     if (!validSubject(subject))
         throw std::invalid_argument("Tên người dùng chứa ký tự không hợp lệ cho token");
 
+    // Bước 2: Sinh định danh phiên `jti` ngẫu nhiên 128-bit bằng CSPRNG để thu hồi riêng từng token.
     unsigned char rnd[16];
     randombytes_buf(rnd, sizeof rnd);
     char jti[sizeof rnd * 2 + 1];
     sodium_bin2hex(jti, sizeof jti, rnd, sizeof rnd);
 
+    // Bước 3: Ghép JSON payload (sub, iat, exp, jti) và ký `Base64URL(header).Base64URL(payload)` bằng HMAC-SHA256.
     const long long now = clock_();
     const std::string payload = "{\"sub\":\"" + subject + "\",\"iat\":" + std::to_string(now) +
                                 ",\"exp\":" + std::to_string(now + ttl_) + ",\"jti\":\"" + jti + "\"}";
@@ -137,8 +160,18 @@ std::string TokenService::issue(const std::string &subject) const
     return signingInput + "." + b64Encode(sign(signingInput));
 }
 
+// ----------------------------------------------------------------------------
+// verify
+// - Cơ chế: Kiểm tra tuần tự theo nguyên tắc Fail-Fast an toàn:
+//           (1) Giới hạn kích thước & đúng 3 phần tách bởi `.`
+//           (2) Khớp tuyệt đối `header == headerB64_` (chặn tấn công `alg:none` / đổi alg)
+//           (3) So sánh chữ ký constant-time bằng `sodium_memcmp` (chống timing attack)
+//           (4) Chỉ giải mã payload và kiểm tra `exp` SAU KHI chữ ký đã hợp lệ.
+// - Đầu ra: `TokenVerifyResult` chứa `TokenError` cụ thể hoặc `TokenClaims`.
+// ----------------------------------------------------------------------------
 TokenVerifyResult TokenService::verify(const std::string &token) const
 {
+    // Bước 1: Chặn token rỗng/quá dài (kMaxTokenSize) và bắt buộc có đúng 2 dấu chấm (3 phần header.payload.sig).
     TokenVerifyResult res; // mặc định Malformed
     if (token.empty() || token.size() > kMaxTokenSize)
         return res;
@@ -154,18 +187,18 @@ TokenVerifyResult TokenService::verify(const std::string &token) const
     const std::string payloadB64 = token.substr(p1 + 1, p2 - p1 - 1);
     const std::string sigB64 = token.substr(p2 + 1);
 
-    // Header phải khớp tuyệt đối với header của server: chặn "alg":"none" và các kiểu đổi thuật toán
+    // Bước 2: So khớp chính xác header với headerB64_ cố định của server để chặn "alg":"none" và đổi thuật toán.
     if (header != headerB64_)
     {
         res.error = TokenError::BadHeader;
         return res;
     }
 
+    // Bước 3: Giải mã chữ ký, tính lại HMAC kỳ vọng trên `header.payload` và so sánh constant-time (chống timing attack).
     std::string sig;
     if (!b64Decode(sigB64, sig))
         return res;
     const std::string expected = sign(token.substr(0, p2));
-    // So sánh thời gian hằng, và chữ ký phải đúng 32 byte
     if (sig.size() != expected.size() ||
         sodium_memcmp(sig.data(), expected.data(), expected.size()) != 0)
     {
@@ -173,7 +206,7 @@ TokenVerifyResult TokenService::verify(const std::string &token) const
         return res;
     }
 
-    // Từ đây payload đã được xác thực
+    // Bước 4: Chỉ sau khi chữ ký hợp lệ mới giải mã payload, đọc các claim bắt buộc và kiểm tra hạn `exp`.
     std::string payload;
     if (!b64Decode(payloadB64, payload))
         return res;

@@ -1,3 +1,9 @@
+// ============================================================================
+// File: server_db.cpp — Tầng cơ sở dữ liệu SQLite (Phần 2, Phần 3, Phần 4)
+// Vai trò: Quản lý kết nối SQLite an toàn đa luồng, khởi tạo 5 bảng nghiệp vụ
+//          (`user_kdf_salts`, `notes`, `e2ee_public_keys`, `e2ee_shares`,
+//          `share_links`) và cung cấp các thao tác cho KDF salt & E2EE X25519.
+// ============================================================================
 #include "server/server_db.h"
 
 #include "common/crypto_utils.h"
@@ -8,6 +14,14 @@
 
 namespace secnote::server {
 
+// ----------------------------------------------------------------------------
+// ServerDb (constructor)
+// - Cấu hình SQLite:
+//   * `SQLITE_OPEN_FULLMUTEX`: bảo vệ cấp driver khi nhiều luồng truy cập chung handle.
+//   * `PRAGMA foreign_keys = ON`: kích hoạt `ON DELETE CASCADE` khi xóa ghi chú.
+//   * `PRAGMA busy_timeout = 5000`: chờ tối đa 5s nếu `UserStore` đang ghi cùng DB.
+//   * `PRAGMA journal_mode = WAL`: cho phép đọc/ghi đồng thời (bỏ qua khi `:memory:`).
+// ----------------------------------------------------------------------------
 ServerDb::ServerDb(const std::string& path) {
     const int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX;
     const int rc = sqlite3_open_v2(path.c_str(), &db_, flags, nullptr);
@@ -44,15 +58,18 @@ void ServerDb::exec(const std::string& sql) {
     }
 }
 
+// Khởi tạo 5 bảng chính và 2 index tối ưu truy vấn lọc link hết hạn / liệt kê theo chủ sở hữu.
 void ServerDb::initializeSchema() {
     std::lock_guard<std::mutex> lock(mutex_);
 
     exec(R"SQL(
+        -- Salt Argon2id 16 byte cố định cho từng tài khoản (dẫn xuất Master Key ở client).
         CREATE TABLE IF NOT EXISTS user_kdf_salts (
             username TEXT PRIMARY KEY,
             kdf_salt BLOB NOT NULL
         );
 
+        -- Metadata mã hóa, đường dẫn file ciphertext trên đĩa và wrapped_key của từng ghi chú.
         CREATE TABLE IF NOT EXISTS notes (
             note_id         TEXT PRIMARY KEY,
             owner_username  TEXT NOT NULL,
@@ -68,12 +85,14 @@ void ServerDb::initializeSchema() {
             updated_at      INTEGER NOT NULL
         );
 
+        -- Khóa công khai định danh X25519 của từng người dùng cho trao đổi khóa E2EE.
         CREATE TABLE IF NOT EXISTS e2ee_public_keys (
             username   TEXT PRIMARY KEY,
             public_key BLOB NOT NULL,
             updated_at INTEGER NOT NULL
         );
 
+        -- Gói chia sẻ E2EE chứa ephemeral public key và note_key đã bọc bằng session key.
         CREATE TABLE IF NOT EXISTS e2ee_shares (
             e2ee_share_id      TEXT PRIMARY KEY,
             note_id            TEXT NOT NULL REFERENCES notes(note_id) ON DELETE CASCADE,
@@ -87,6 +106,7 @@ void ServerDb::initializeSchema() {
             created_at         INTEGER NOT NULL
         );
 
+        -- Liên kết chia sẻ tạm thời (TTL, giới hạn lượt xem, yêu cầu đăng nhập, trạng thái).
         CREATE TABLE IF NOT EXISTS share_links (
             share_id         TEXT PRIMARY KEY,
             note_id          TEXT NOT NULL REFERENCES notes(note_id) ON DELETE CASCADE,
@@ -102,14 +122,21 @@ void ServerDb::initializeSchema() {
             last_accessed_at INTEGER
         );
 
+        -- Index hỗ trợ dọn/kiểm tra link theo trạng thái và thời điểm hết hạn.
         CREATE INDEX IF NOT EXISTS idx_share_links_status_exp
             ON share_links(status, expires_at);
 
+        -- Index hỗ trợ liệt kê nhanh các link chia sẻ của một chủ sở hữu theo thời gian mới nhất.
         CREATE INDEX IF NOT EXISTS idx_share_links_owner
             ON share_links(owner_username, created_at DESC);
     )SQL");
 }
 
+// ----------------------------------------------------------------------------
+// getOrCreateKdfSalt
+// - Cơ chế: `INSERT OR IGNORE` rồi `SELECT` dưới mutex để đảm bảo idempotent
+//           (dù gọi đồng thời khi đăng nhập, mỗi user chỉ nhận đúng 1 salt 16B cố định).
+// ----------------------------------------------------------------------------
 std::vector<std::uint8_t> ServerDb::getOrCreateKdfSalt(const std::string& username) {
     std::lock_guard<std::mutex> lock(mutex_);
 
@@ -197,6 +224,7 @@ E2eeShareRecord readE2eeShareRow(sqlite3_stmt* stmt) {
 
 }  // namespace
 
+// Lưu mới hoặc cập nhật khóa công khai X25519 (idempotent khi user đăng nhập lại / đổi thiết bị).
 void ServerDb::upsertE2eePublicKey(const std::string& username,
                                    const std::vector<std::uint8_t>& public_key,
                                    std::int64_t now_unix) {
@@ -226,6 +254,7 @@ void ServerDb::upsertE2eePublicKey(const std::string& username,
     }
 }
 
+// Truy vấn khóa công khai X25519 của `username`; trả std::nullopt nếu chưa từng đăng ký.
 std::optional<std::vector<std::uint8_t>> ServerDb::getE2eePublicKey(
     const std::string& username) const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -249,6 +278,12 @@ std::optional<std::vector<std::uint8_t>> ServerDb::getE2eePublicKey(
     return result;
 }
 
+// ----------------------------------------------------------------------------
+// createE2eeShare (Phần 3)
+// - Cơ chế: Sinh `e2ee_share_id` ngẫu nhiên 96-bit (16 ký tự Base64URL) và lưu
+//           `(ephemeral_pub, wrapped_key, wrap_iv, wrap_tag)` với trạng thái `ACTIVE`.
+// - Bảo mật: Server chỉ trung chuyển khóa đã bọc bằng X25519+HKDF, không thể đọc.
+// ----------------------------------------------------------------------------
 std::string ServerDb::createE2eeShare(const std::string& note_id,
                                       const std::string& sender_username,
                                       const std::string& recipient_username,
@@ -299,6 +334,7 @@ std::string ServerDb::createE2eeShare(const std::string& note_id,
     return share_id;
 }
 
+// Liệt kê các chia sẻ E2EE `ACTIVE` của `username` (theo vai trò người gửi hoặc người nhận).
 std::vector<E2eeShareRecord> ServerDb::listE2eeSharesForUser(const std::string& username,
                                                              bool as_sender) const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -328,6 +364,7 @@ std::vector<E2eeShareRecord> ServerDb::listE2eeSharesForUser(const std::string& 
     return rows;
 }
 
+// Lấy chi tiết một bản ghi chia sẻ E2EE theo `e2ee_share_id` (caller tự kiểm tra quyền truy cập).
 std::optional<E2eeShareRecord> ServerDb::getE2eeShareById(
     const std::string& e2ee_share_id) const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -354,6 +391,7 @@ std::optional<E2eeShareRecord> ServerDb::getE2eeShareById(
     return rec;
 }
 
+// Thu hồi chia sẻ E2EE: ràng buộc `sender_username` và `status = 'ACTIVE'` ngay trong WHERE.
 bool ServerDb::revokeE2eeShare(const std::string& sender_username,
                                const std::string& e2ee_share_id) {
     std::lock_guard<std::mutex> lock(mutex_);

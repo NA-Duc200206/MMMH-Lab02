@@ -1,3 +1,8 @@
+// ============================================================================
+// File: http_server.cpp — Tầng máy chủ HTTP nhúng (libmicrohttpd + HttpRouter)
+// Vai trò: Phân tách đường dẫn/tham số động (`:param`), định tuyến request HTTP
+//          tới handler tương ứng và quản lý vòng đời daemon `libmicrohttpd`.
+// ============================================================================
 #include "server/http_server.h"
 
 #include <arpa/inet.h>
@@ -34,7 +39,13 @@ void cleanupConnection(void* /*cls*/,
     }
 }
 
-// Callback chính nhận dữ liệu request từ libmicrohttpd, chuyển sang HttpRouter và trả response.
+// ----------------------------------------------------------------------------
+// handleRequest (callback 3 pha của libmicrohttpd)
+// - Pha 1 (`*con_cls == nullptr`): cấp phát `ConnectionContext` mới cho request.
+// - Pha 2 (`*upload_data_size != 0`): tích lũy từng mảnh body vào `ctx->body`.
+// - Pha 3 (`*upload_data_size == 0`): đóng gói `HttpRequest`, gọi `HttpRouter::dispatch`,
+//                                     sao chép response body (`MHD_RESPMEM_MUST_COPY`) và gửi đi.
+// ----------------------------------------------------------------------------
 MHD_Result handleRequest(void* cls,
                          struct MHD_Connection* connection,
                          const char* url,
@@ -99,6 +110,7 @@ std::vector<std::string> HttpRouter::splitPath(std::string_view path) {
     return segments;
 }
 
+// Khớp từng đoạn URL; đoạn bắt đầu bằng `:` (vd `:note_id`) sẽ bắt giá trị vào `params_out`.
 bool HttpRouter::matchSegments(const std::vector<std::string>& pattern_segments,
                                const std::vector<std::string>& path_segments,
                                std::unordered_map<std::string, std::string>& params_out) {
@@ -164,6 +176,12 @@ void HttpRouter::del(std::string pattern, HttpHandler handler) {
     addRoute("DELETE", std::move(pattern), std::move(handler));
 }
 
+// ----------------------------------------------------------------------------
+// HttpRouter::dispatch
+// - Cơ chế: Duyệt 2 lượt — ưu tiên khớp các route tĩnh (`has_params == false`)
+//           trước route động (`:param`) để tham số không vô tình nuốt đường dẫn cố định.
+// - Đầu ra: `HttpResponse` từ handler tương ứng hoặc HTTP 404 JSON nếu không khớp.
+// ----------------------------------------------------------------------------
 HttpResponse HttpRouter::dispatch(HttpRequest request) const {
     if (request.query_params.empty() && !request.raw_query.empty()) {
         request.query_params = parseQueryString(request.raw_query);
@@ -188,6 +206,7 @@ HttpServer::HttpServer(std::string host, std::uint16_t port, const HttpRouter& r
 
 HttpServer::~HttpServer() { stop(); }
 
+// Khởi chạy daemon libmicrohttpd chế độ thread-per-connection; gắn `cleanupConnection` giải phóng bộ đệm.
 bool HttpServer::start() {
     if (daemon_ != nullptr) return true;
 
