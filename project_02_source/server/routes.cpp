@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <optional>
 #include <string>
 #include <vector>
@@ -284,22 +285,232 @@ void registerRoutes(http::HttpRouter& router,
                        200, nlohmann::json{{"ok", true}, {"message", "Đã xóa ghi chú."}});
                });
 
-    // Part 3 - E2EE (TODO)
-    router.put("/api/v1/e2ee/public-key", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 3 - put public key");
+    // Part 3 - E2EE (X25519 Diffie-Hellman + AES-256-GCM)
+    // Đăng ký hoặc cập nhật khóa công khai X25519 32-byte của người dùng đang đăng nhập.
+    router.put("/api/v1/e2ee/public-key", [&auth, &auth_mu, &db](const http::HttpRequest& req) {
+        const auto session = verifyBearer(req, auth, auth_mu);
+        if (!session.has_value()) {
+            return http::HttpResponse::error(401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+        }
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const nlohmann::json::exception&) {
+            return http::HttpResponse::error(400, "INVALID_JSON", "Body JSON không hợp lệ.");
+        }
+        const auto pub = parseB64Field(body, "public_key_b64", crypto::kX25519KeyBytes);
+        if (!pub.has_value()) {
+            return http::HttpResponse::error(
+                400, "INVALID_INPUT", "Thiếu hoặc sai định dạng public_key_b64 (32 byte).");
+        }
+        const auto now_unix = std::chrono::duration_cast<std::chrono::seconds>(
+                                  std::chrono::system_clock::now().time_since_epoch())
+                                  .count();
+        db.upsertE2eePublicKey(session->username, *pub, now_unix);
+        return http::HttpResponse::json(
+            200,
+            nlohmann::json{
+                {"ok", true},
+                {"username", session->username},
+                {"public_key_b64", crypto::toBase64(*pub)},
+            });
     });
-    router.get("/api/v1/e2ee/public-key/:username", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 3 - get public key");
+
+    // Lấy khóa công khai X25519 của một người dùng để chuẩn bị trao đổi khóa Diffie-Hellman.
+    router.get(
+        "/api/v1/e2ee/public-key/:username",
+        [&auth, &auth_mu, &db](const http::HttpRequest& req) {
+            const auto session = verifyBearer(req, auth, auth_mu);
+            if (!session.has_value()) {
+                return http::HttpResponse::error(
+                    401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+            }
+            const auto it = req.path_params.find("username");
+            if (it == req.path_params.end() || it->second.empty()) {
+                return http::HttpResponse::error(400, "INVALID_INPUT", "Thiếu username.");
+            }
+            const auto pub = db.getE2eePublicKey(it->second);
+            if (!pub.has_value()) {
+                return http::HttpResponse::error(
+                    404, "NOT_FOUND", "Người dùng chưa đăng ký khóa công khai E2EE.");
+            }
+            return http::HttpResponse::json(
+                200,
+                nlohmann::json{
+                    {"ok", true},
+                    {"username", it->second},
+                    {"public_key_b64", crypto::toBase64(*pub)},
+                });
+        });
+
+    // Tạo bản ghi chia sẻ E2EE: chủ ghi chú gửi ephemeral public key và note_key đã bọc bằng session key.
+    router.post(
+        "/api/v1/e2ee/shares",
+        [&auth, &auth_mu, &db, &note_store](const http::HttpRequest& req) {
+            const auto session = verifyBearer(req, auth, auth_mu);
+            if (!session.has_value()) {
+                return http::HttpResponse::error(
+                    401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+            }
+            nlohmann::json body;
+            try {
+                body = nlohmann::json::parse(req.body);
+            } catch (const nlohmann::json::exception&) {
+                return http::HttpResponse::error(400, "INVALID_JSON", "Body JSON không hợp lệ.");
+            }
+            if (!body.contains("note_id") || !body.at("note_id").is_string() ||
+                !body.contains("recipient_username") ||
+                !body.at("recipient_username").is_string()) {
+                return http::HttpResponse::error(
+                    400, "INVALID_INPUT", "Thiếu note_id hoặc recipient_username.");
+            }
+            const std::string note_id = body.at("note_id").get<std::string>();
+            const std::string recipient = body.at("recipient_username").get<std::string>();
+            if (recipient.empty()) {
+                return http::HttpResponse::error(
+                    400, "INVALID_INPUT", "recipient_username không được rỗng.");
+            }
+            if (recipient == session->username) {
+                return http::HttpResponse::error(
+                    400, "INVALID_INPUT", "Không thể tự chia sẻ E2EE cho chính mình.");
+            }
+
+            const auto ephemeral_pub =
+                parseB64Field(body, "ephemeral_pub_b64", crypto::kX25519KeyBytes);
+            const auto wrapped_key = parseB64Field(body, "wrapped_key_b64");
+            const auto wrap_iv = parseB64Field(body, "wrap_iv_b64", crypto::kGcmIvBytes);
+            const auto wrap_tag = parseB64Field(body, "wrap_tag_b64", crypto::kGcmTagBytes);
+            if (!ephemeral_pub || !wrapped_key || !wrap_iv || !wrap_tag) {
+                return http::HttpResponse::error(
+                    400, "INVALID_INPUT", "Thiếu hoặc sai định dạng gói khóa E2EE.");
+            }
+
+            if (!NoteStore::isValidNoteId(note_id) ||
+                !note_store.isOwner(session->username, note_id)) {
+                return http::HttpResponse::error(404, "NOT_FOUND", "Không tìm thấy ghi chú.");
+            }
+            if (!db.getE2eePublicKey(recipient).has_value()) {
+                return http::HttpResponse::error(
+                    404, "NOT_FOUND", "Người nhận chưa thiết lập khóa công khai E2EE.");
+            }
+
+            const auto now_unix = std::chrono::duration_cast<std::chrono::seconds>(
+                                      std::chrono::system_clock::now().time_since_epoch())
+                                      .count();
+            const std::string share_id =
+                db.createE2eeShare(note_id, session->username, recipient, *ephemeral_pub,
+                                   *wrapped_key, *wrap_iv, *wrap_tag, now_unix);
+            return http::HttpResponse::json(
+                201,
+                nlohmann::json{
+                    {"ok", true},
+                    {"e2ee_share_id", share_id},
+                    {"note_id", note_id},
+                    {"recipient_username", recipient},
+                });
+        });
+
+    // Liệt kê các chia sẻ E2EE đang hoạt động (mặc định: nhận được; ?role=sent để xem đã gửi).
+    router.get("/api/v1/e2ee/shares", [&auth, &auth_mu, &db](const http::HttpRequest& req) {
+        const auto session = verifyBearer(req, auth, auth_mu);
+        if (!session.has_value()) {
+            return http::HttpResponse::error(401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+        }
+        bool as_sender = false;
+        const auto role_it = req.query_params.find("role");
+        if (role_it != req.query_params.end() && role_it->second == "sent") {
+            as_sender = true;
+        }
+        const auto shares_list = db.listE2eeSharesForUser(session->username, as_sender);
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& s : shares_list) {
+            arr.push_back(nlohmann::json{
+                {"e2ee_share_id", s.e2ee_share_id},
+                {"note_id", s.note_id},
+                {"sender_username", s.sender_username},
+                {"recipient_username", s.recipient_username},
+                {"ephemeral_pub_b64", crypto::toBase64(s.ephemeral_pub)},
+                {"wrapped_key_b64", crypto::toBase64(s.wrapped_key)},
+                {"wrap_iv_b64", crypto::toBase64(s.wrap_iv)},
+                {"wrap_tag_b64", crypto::toBase64(s.wrap_tag)},
+                {"status", s.status},
+                {"created_at", s.created_at},
+            });
+        }
+        return http::HttpResponse::json(200, nlohmann::json{{"ok", true}, {"shares", arr}});
     });
-    router.post("/api/v1/e2ee/shares", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 3 - create e2ee share");
-    });
-    router.get("/api/v1/e2ee/shares", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 3 - list e2ee shares");
-    });
-    router.del("/api/v1/e2ee/shares/:e2ee_share_id", [](const http::HttpRequest&) {
-        return http::HttpResponse::error(501, "NOT_IMPLEMENTED", "TODO: Part 3 - revoke e2ee share");
-    });
+
+    // Lấy chi tiết gói khóa E2EE và ciphertext ghi chú (chỉ trả cho người nhận hoặc người gửi).
+    router.get(
+        "/api/v1/e2ee/shares/:e2ee_share_id",
+        [&auth, &auth_mu, &db, &note_store](const http::HttpRequest& req) {
+            const auto session = verifyBearer(req, auth, auth_mu);
+            if (!session.has_value()) {
+                return http::HttpResponse::error(
+                    401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+            }
+            const auto it = req.path_params.find("e2ee_share_id");
+            if (it == req.path_params.end() || !NoteStore::isValidNoteId(it->second)) {
+                return http::HttpResponse::error(
+                    404, "NOT_FOUND", "Không tìm thấy chia sẻ E2EE.");
+            }
+            const auto share = db.getE2eeShareById(it->second);
+            if (!share.has_value() ||
+                (share->recipient_username != session->username &&
+                 share->sender_username != session->username)) {
+                return http::HttpResponse::error(
+                    404, "NOT_FOUND", "Không tìm thấy chia sẻ E2EE.");
+            }
+            if (share->status != "ACTIVE") {
+                return http::HttpResponse::error(
+                    410, "REVOKED", "Chia sẻ E2EE đã bị thu hồi.");
+            }
+            const auto blob = note_store.getNoteBlobById(share->note_id);
+            if (!blob.has_value()) {
+                return http::HttpResponse::error(
+                    404, "NOT_FOUND", "Ghi chú gốc không còn tồn tại.");
+            }
+            return http::HttpResponse::json(
+                200,
+                nlohmann::json{
+                    {"ok", true},
+                    {"e2ee_share_id", share->e2ee_share_id},
+                    {"note_id", share->note_id},
+                    {"sender_username", share->sender_username},
+                    {"recipient_username", share->recipient_username},
+                    {"ephemeral_pub_b64", crypto::toBase64(share->ephemeral_pub)},
+                    {"wrapped_key_b64", crypto::toBase64(share->wrapped_key)},
+                    {"wrap_iv_b64", crypto::toBase64(share->wrap_iv)},
+                    {"wrap_tag_b64", crypto::toBase64(share->wrap_tag)},
+                    {"encrypted_meta_b64", crypto::toBase64(blob->encrypted_meta)},
+                    {"ciphertext_b64", crypto::toBase64(blob->ciphertext)},
+                    {"iv_b64", crypto::toBase64(blob->iv)},
+                    {"auth_tag_b64", crypto::toBase64(blob->auth_tag)},
+                    {"created_at", share->created_at},
+                });
+        });
+
+    // Thu hồi một chia sẻ E2EE do người gửi tạo.
+    router.del(
+        "/api/v1/e2ee/shares/:e2ee_share_id",
+        [&auth, &auth_mu, &db](const http::HttpRequest& req) {
+            const auto session = verifyBearer(req, auth, auth_mu);
+            if (!session.has_value()) {
+                return http::HttpResponse::error(
+                    401, "UNAUTHORIZED", "Thiếu hoặc sai Bearer token.");
+            }
+            const auto it = req.path_params.find("e2ee_share_id");
+            if (it == req.path_params.end() || !NoteStore::isValidNoteId(it->second)) {
+                return http::HttpResponse::error(
+                    404, "NOT_FOUND", "Không tìm thấy chia sẻ E2EE.");
+            }
+            if (!db.revokeE2eeShare(session->username, it->second)) {
+                return http::HttpResponse::error(
+                    404, "NOT_FOUND", "Không tìm thấy chia sẻ E2EE.");
+            }
+            return http::HttpResponse::json(
+                200, nlohmann::json{{"ok", true}, {"message", "Đã thu hồi chia sẻ E2EE."}});
+        });
 
     // Part 4 - Time-sensitive Zero-Knowledge Share URLs
     // Tạo liên kết chia sẻ tạm thời mới (TTL, max_views, require_auth) và trả `share_url_base` chưa gồm #k=.

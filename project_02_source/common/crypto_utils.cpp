@@ -2,6 +2,7 @@
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
+#include <openssl/kdf.h>
 #include <openssl/rand.h>
 #include <sodium.h>
 
@@ -295,6 +296,95 @@ std::optional<AesGcmPayload> unpackAesGcm(const std::vector<std::uint8_t>& blob)
         blob.begin() + static_cast<std::ptrdiff_t>(kGcmIvBytes + kGcmTagBytes),
         blob.end());
     return payload;
+}
+
+X25519KeyPair generateX25519KeyPair() {
+    auto seed = randomBytes(kX25519KeyBytes);
+    auto kp = x25519KeyPairFromSeed(seed);
+    secureZero(seed.data(), seed.size());
+    return kp;
+}
+
+X25519KeyPair x25519KeyPairFromSeed(const std::vector<std::uint8_t>& seed) {
+    ensureSodiumInitialized();
+    static_assert(crypto_scalarmult_SCALARBYTES == kX25519KeyBytes);
+    static_assert(crypto_scalarmult_BYTES == kX25519KeyBytes);
+    if (seed.size() != kX25519KeyBytes) {
+        throw std::invalid_argument("x25519KeyPairFromSeed requires 32-byte seed");
+    }
+
+    X25519KeyPair kp;
+    kp.private_key = seed;
+    kp.public_key.resize(kX25519KeyBytes);
+    if (crypto_scalarmult_base(kp.public_key.data(), kp.private_key.data()) != 0) {
+        secureZero(kp.private_key.data(), kp.private_key.size());
+        throw std::runtime_error("crypto_scalarmult_base failed");
+    }
+    return kp;
+}
+
+std::optional<std::vector<std::uint8_t>> x25519SharedSecret(
+    const std::vector<std::uint8_t>& my_private_key,
+    const std::vector<std::uint8_t>& peer_public_key) {
+    ensureSodiumInitialized();
+    if (my_private_key.size() != kX25519KeyBytes || peer_public_key.size() != kX25519KeyBytes) {
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> shared(kX25519KeyBytes);
+    if (crypto_scalarmult(shared.data(), my_private_key.data(), peer_public_key.data()) != 0) {
+        secureZero(shared.data(), shared.size());
+        return std::nullopt;
+    }
+    return shared;
+}
+
+std::vector<std::uint8_t> hkdfSha256(const std::vector<std::uint8_t>& ikm,
+                                     const std::vector<std::uint8_t>& salt,
+                                     const std::vector<std::uint8_t>& info,
+                                     std::size_t output_len) {
+    if (ikm.empty() || output_len == 0) {
+        throw std::invalid_argument("hkdfSha256 requires non-empty ikm and positive output_len");
+    }
+    if (ikm.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        salt.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        info.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument("hkdfSha256 input too large");
+    }
+
+    using PkeyCtxPtr = std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)>;
+    PkeyCtxPtr pctx(EVP_PKEY_CTX_new_id(EVP_PKEY_HKDF, nullptr), &EVP_PKEY_CTX_free);
+    if (!pctx) {
+        throw std::runtime_error("EVP_PKEY_CTX_new_id(EVP_PKEY_HKDF) failed");
+    }
+    if (EVP_PKEY_derive_init(pctx.get()) <= 0) {
+        throw std::runtime_error("EVP_PKEY_derive_init failed");
+    }
+    if (EVP_PKEY_CTX_set_hkdf_md(pctx.get(), EVP_sha256()) <= 0) {
+        throw std::runtime_error("EVP_PKEY_CTX_set_hkdf_md failed");
+    }
+    if (!salt.empty()) {
+        if (EVP_PKEY_CTX_set1_hkdf_salt(
+                pctx.get(), salt.data(), static_cast<int>(salt.size())) <= 0) {
+            throw std::runtime_error("EVP_PKEY_CTX_set1_hkdf_salt failed");
+        }
+    }
+    if (EVP_PKEY_CTX_set1_hkdf_key(pctx.get(), ikm.data(), static_cast<int>(ikm.size())) <= 0) {
+        throw std::runtime_error("EVP_PKEY_CTX_set1_hkdf_key failed");
+    }
+    if (!info.empty()) {
+        if (EVP_PKEY_CTX_add1_hkdf_info(
+                pctx.get(), info.data(), static_cast<int>(info.size())) <= 0) {
+            throw std::runtime_error("EVP_PKEY_CTX_add1_hkdf_info failed");
+        }
+    }
+
+    std::vector<std::uint8_t> out(output_len);
+    std::size_t out_len = output_len;
+    if (EVP_PKEY_derive(pctx.get(), out.data(), &out_len) <= 0 || out_len != output_len) {
+        secureZero(out.data(), out.size());
+        throw std::runtime_error("EVP_PKEY_derive(HKDF) failed");
+    }
+    return out;
 }
 
 }  // namespace secnote::crypto

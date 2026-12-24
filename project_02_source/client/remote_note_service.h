@@ -50,9 +50,12 @@ public:
     // Gửi DELETE /api/v1/shares/<id> để thu hồi liên kết chia sẻ (theo `share_id` hoặc `note_id`).
     Result revoke(const std::string& id) override;
 
-    // TODO: Part 3 - Trao đổi khóa Diffie-Hellman (X25519) & chia sẻ E2EE.
+    // Chia sẻ ghi chú `id` trực tiếp cho `recipient` bằng E2EE (X25519 Diffie-Hellman + HKDF + AES-256-GCM).
     Result shareToUser(const std::string& id, const std::string& recipient) override;
+    // Nhận và giải mã ghi chú E2EE từ `shareId`, lưu kết quả ra `outPath` (hủy khóa phiên ngay sau khi dùng).
     Result receive(const std::string& shareId, const std::string& outPath) override;
+    // Thu hồi một chia sẻ E2EE theo `e2ee_share_id`.
+    Result revokeE2eeShare(const std::string& e2ee_share_id);
 
 private:
     http::ApiClient api_;
@@ -60,6 +63,8 @@ private:
     std::string token_;
     std::string user_;
     std::vector<std::uint8_t> master_key_;
+    std::vector<std::uint8_t> e2ee_private_key_;
+    std::vector<std::uint8_t> e2ee_public_key_;
 };
 
 }  // namespace secnote::client
