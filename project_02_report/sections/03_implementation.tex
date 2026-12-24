@@ -1,0 +1,95 @@
+\clearpage
+\section{Chi tiết cài đặt}
+
+\subsection{Các kỹ thuật xử lý nổi bật}
+Để bảo đảm tính chặt chẽ và dễ bảo trì mà không gây phức tạp quá mức, phần cài đặt tập trung vào các kỹ thuật sau:
+\begin{itemize}
+    \item \textbf{Định dạng gói dữ liệu mã hóa:} Nội dung chính của ghi chú lưu các thành phần tách biệt (bản mã trên đĩa \code{storage/<note_id>.bin}, còn \code{iv} 12 byte và \code{auth_tag} 16 byte lưu dạng BLOB trong SQLite). Với dữ liệu siêu mô tả nhỏ gọn như tên tập tin (\code{encrypted_meta}), hệ thống đóng gói liên tiếp theo cấu trúc \code{[12 B IV | 16 B TAG | ciphertext]} để đơn giản hóa truyền tải qua Base64.
+    \item \textbf{Tổ chức cơ sở dữ liệu tách biệt trách nhiệm:} Cùng một tập tin SQLite (\code{data/notes.db}) chứa 7 bảng thuộc hai cụm độc lập: \code{UserStore} quản lý \code{users} và \code{revoked_tokens}; \code{ServerDb} quản lý \code{user_kdf_salts}, \code{notes}, \code{e2ee_public_keys}, \code{e2ee_shares} và \code{share_links}. Ràng buộc khóa ngoại \code{ON DELETE CASCADE} bảo đảm khi ghi chú gốc bị xóa thì mọi liên kết chia sẻ URL và chia sẻ E2EE liên quan cũng tự động bị xóa theo.
+    \item \textbf{Phòng vệ đường dẫn tập tin và đầu vào API:} Mọi mã định danh \code{note_id} (12 ký tự Base64URL từ 9 byte ngẫu nhiên) và \code{share_id} (22 ký tự Base64URL từ 16 byte ngẫu nhiên) đều được kiểm tra chỉ chứa ký tự \code{[A-Za-z0-9_-]} và giới hạn độ dài trước khi ghép đường dẫn hệ thống tệp, ngăn chặn triệt để tấn công \textit{path traversal}. Các trường Base64 gửi lên API cũng được xác minh kích thước chính xác (IV 12 byte, tag 16 byte, khóa 32 byte).
+    \item \textbf{Xử lý đồng thời an toàn và dọn sạch khóa:} Tất cả thao tác SQLite trên \code{ServerDb} được đồng bộ qua mutex kết hợp chế độ \code{WAL} của SQLite. Riêng bước kiểm tra và trừ lượt xem \code{max_views} được đóng gói trong một câu lệnh \code{UPDATE} có điều kiện nguyên tử để loại bỏ cửa sổ tranh chấp. Mọi bộ đệm khóa ở client đều được gắn guard RAII gọi \code{OPENSSL_cleanse} ngay khi hàm kết thúc (kể cả khi xảy ra ngoại lệ).
+\end{itemize}
+
+Bảng~\ref{tab:db-schema} đặc tả chi tiết lược đồ 7 bảng SQLite trong tập tin dùng chung \code{data/notes.db}, cho thấy không có bảng nào lưu nội dung ghi chú dạng rõ hoặc khóa giải mã chưa bọc.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.16}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{3.2cm}|>{\centering\arraybackslash}p{1.8cm}|Y|>{\raggedright\arraybackslash}p{2.7cm}|}
+\hline
+\textbf{Tên bảng} & \textbf{Phân hệ} & \textbf{Cột chính \& Ràng buộc khóa} & \textbf{Đảm bảo ZK / An toàn} \\ \hline
+\code{users} & \code{UserStore} & \code{id} (PK), \code{username} (UNIQUE NOCASE), \code{password_hash}, \code{created_at}, \code{failed_attempts}, \code{locked_until} & Chỉ lưu băm Argon2id + pepper, không lưu mật khẩu rõ. \\ \hline
+\code{revoked_tokens} & \code{UserStore} & \code{jti} (PK), \code{expires_at} & Chỉ lưu mã định danh phiên đã thu hồi. \\ \hline
+\code{user_kdf_salts} & \code{ServerDb} & \code{username} (PK), \code{kdf_salt} (BLOB 16 B) & Salt công khai cố định, không chứa khóa chủ. \\ \hline
+\code{notes} & \code{ServerDb} & \code{note_id} (PK), \code{owner_username}, \code{encrypted_meta}, \code{ciphertext_path}, \code{iv}, \code{auth_tag}, \code{wrapped_key}, \code{key_wrap_iv}, \code{key_wrap_tag}, \code{size_bytes}, \code{created_at}, \code{updated_at} & Bản mã nằm trên đĩa; tên file mã hóa; khóa ghi chú đã bọc bằng \code{master_key}. \\ \hline
+\code{e2ee_public_keys} & \code{ServerDb} & \code{username} (PK), \code{public_key} (BLOB 32 B), \code{updated_at} & Chỉ lưu khóa công khai X25519. \\ \hline
+\code{e2ee_shares} & \code{ServerDb} & \code{e2ee_share_id} (PK), \code{note_id} (FK CASCADE), \code{sender_username}, \code{recipient_username}, \code{ephemeral_pub}, \code{wrapped_key}, \code{wrap_iv}, \code{wrap_tag}, \code{status}, \code{created_at} & Chỉ lưu $pk_{\text{eph}}$ và khóa bọc bằng khóa phiên; server không tính được $S$. \\ \hline
+\code{share_links} & \code{ServerDb} & \code{share_id} (PK), \code{note_id} (FK CASCADE), \code{owner_username}, \code{expires_at}, \code{max_views}, \code{current_views}, \code{require_auth}, \code{status}, \code{created_at}, \code{revoked_at}, \code{last_accessed_at}; chỉ mục \code{(status, expires_at)} và \code{(owner_username, created_at DESC)} & Không lưu bất kỳ khóa hay fragment \texttt{\#k=} nào. \\ \hline
+\end{tabularx}
+\caption{Đặc tả lược đồ 7 bảng SQLite trong \code{data/notes.db}}
+\label{tab:db-schema}
+\end{table}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{|>{\centering\arraybackslash}p{1.6cm}|>{\raggedright\arraybackslash}p{5.2cm}|>{\centering\arraybackslash}p{1.9cm}|Y|}
+\hline
+\textbf{Method} & \textbf{Đường dẫn API} & \textbf{Xác thực} & \textbf{Chức năng chính} \\ \hline
+GET & \code{/api/v1/health} & Công khai & Kiểm tra trạng thái hoạt động của máy chủ. \\ \hline
+POST & \code{/api/v1/auth/register} & Công khai & Đăng ký tài khoản mới (201 / 409 / 400). \\ \hline
+POST & \code{/api/v1/auth/login} & Công khai & Đăng nhập, trả JWT và \code{kdf_salt_b64}. \\ \hline
+POST & \code{/api/v1/auth/logout} & Bearer JWT & Thu hồi mã \code{jti} của JWT hiện tại. \\ \hline
+POST & \code{/api/v1/notes} & Bearer JWT & Tải lên bản mã, metadata và khóa bọc. \\ \hline
+GET & \code{/api/v1/notes} & Bearer JWT & Liệt kê metadata ghi chú của chủ sở hữu. \\ \hline
+GET & \code{/api/v1/notes/:note_id} & Bearer JWT & Lấy đầy đủ bản mã và khóa bọc (chỉ chủ sở hữu). \\ \hline
+DELETE & \code{/api/v1/notes/:note_id} & Bearer JWT & Xóa ghi chú (DB + đĩa) và cascade chia sẻ. \\ \hline
+PUT & \code{/api/v1/e2ee/public-key} & Bearer JWT & Đăng ký/cập nhật khóa công khai X25519 (32 B). \\ \hline
+GET & \code{/api/v1/e2ee/public-key/:u} & Bearer JWT & Lấy khóa công khai X25519 của người dùng \code{:u}. \\ \hline
+POST & \code{/api/v1/e2ee/shares} & Bearer JWT & Tạo bản ghi chia sẻ E2EE (khóa bọc + $pk_{\text{eph}}$). \\ \hline
+GET & \code{/api/v1/e2ee/shares} & Bearer JWT & Liệt kê các gói E2EE gửi đến người dùng. \\ \hline
+GET & \code{/api/v1/e2ee/shares/:id} & Bearer JWT & Lấy chi tiết gói E2EE và bản mã (chỉ người nhận). \\ \hline
+DELETE & \code{/api/v1/e2ee/shares/:id} & Bearer JWT & Thu hồi chia sẻ E2EE (chỉ người gửi). \\ \hline
+POST & \code{/api/v1/shares} & Bearer JWT & Tạo liên kết chia sẻ URL tạm thời. \\ \hline
+GET & \code{/api/v1/shares} & Bearer JWT & Liệt kê các liên kết chia sẻ đã tạo. \\ \hline
+GET & \code{/api/v1/shares/:share_id} & Tùy chọn & Mở URL tạm thời (lazy 410, atomic \code{max_views}). \\ \hline
+DELETE & \code{/api/v1/shares/:share_id} & Bearer JWT & Thu hồi theo \code{share_id} hoặc \code{note_id}. \\ \hline
+\end{tabularx}
+\caption{Danh mục 18 endpoint REST API của \code{secnote_server}}
+\label{tab:api}
+\end{table}
+
+\subsection{Các tối ưu hóa và đánh giá hiệu quả thực tiễn}
+Trong quá trình triển khai, nhóm áp dụng năm tối ưu hóa cụ thể giúp giảm đáng kể chi phí lưu trữ, I/O và CPU:
+\begin{enumerate}
+    \item \textbf{Tách bản mã ra tập tin đĩa thay vì lưu BLOB lớn trong SQLite:} Khi người dùng liệt kê danh sách ghi chú (\code{GET /api/v1/notes}), máy chủ chỉ đọc khoảng $\sim$200 byte metadata cho mỗi bản ghi từ bảng \code{notes} thay vì quét qua hàng MB bản mã. Với ghi chú trung bình 1 MB, lượng dữ liệu đọc từ DB giảm \textbf{trên 99,9\%}.
+    \item \textbf{Chỉ bọc lại khóa \code{note_key} khi chia sẻ (Envelope Encryption):} Thay vì mã hóa lại và nhân bản toàn bộ bản mã cho mỗi người nhận E2EE hoặc mỗi URL tạm thời, hệ thống chỉ sinh thêm đúng \textbf{60 byte} dữ liệu khóa bọc (32 B khóa bọc + 12 B IV + 16 B tag) kèm 32 B khóa công khai tạm (đối với E2EE). Với tệp 1 MB được chia sẻ cho 10 người nhận, dung lượng lưu trữ bổ sung chỉ là $\sim$0,9 KB thay vì 10 MB (tiết kiệm \textbf{$\sim$99,99\%} dung lượng dư thừa và loại bỏ chi phí mã hóa lại tệp lớn).
+    \item \textbf{Thu dọn hết hạn lười (Lazy Expiration) kết hợp chỉ mục \code{(status, expires_at)}:} Thay vì chạy một luồng nền quét liên tục gây tiêu tốn CPU khi không có yêu cầu, trạng thái hết hạn được cập nhật ngay khi có người truy cập liên kết và hỗ trợ hàm dọn hàng loạt \code{cleanupExpired}. Nhờ vậy mức sử dụng CPU khi nhàn rỗi là \textbf{0\%} mà vẫn bảo đảm tính chính xác tuyệt đối.
+    \item \textbf{Hai mức cấu hình chi phí Argon2id (Sản phẩm / Kiểm thử):} Môi trường chạy thực tế dùng tham số tương tác mạnh (\code{INTERACTIVE}) để chống vét cạn mật khẩu, còn bộ kiểm thử tự động bật cấu hình chi phí tối thiểu (\code{MIN}) cho cả \code{PasswordHasher} và dẫn xuất Master Key. Điều này giúp toàn bộ \textbf{80 kịch bản kiểm thử} (bao gồm nhiều lần đăng ký/đăng nhập E2E) hoàn tất chỉ trong \textbf{2,85 giây}, trong khi vẫn giữ nguyên toàn vẹn logic mật mã.
+    \item \textbf{Chế độ SQLite \code{WAL} kết hợp \code{busy_timeout = 5000 ms}:} Cho phép nhiều yêu cầu đọc chạy song song với ghi metadata mà không bị lỗi khóa cơ sở dữ liệu khi xử lý nhiều kết nối \code{libmicrohttpd} đồng thời.
+\end{enumerate}
+
+Để kiểm chứng hiệu quả thực tế, nhóm đã biên dịch một chương trình đo vi hiệu năng (tối ưu \code{-O2}) liên kết trực tiếp với \code{libsecnote_net.a} và \code{libauth.a} trên cùng máy Linux (GCC 16.2.1, OpenSSL 4.1.1, libsodium 1.0.22). Kết quả trung bình được ghi nhận tại Bảng~\ref{tab:bench}.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{4.3cm}|>{\centering\arraybackslash}p{2.3cm}|>{\centering\arraybackslash}p{2.6cm}|Y|}
+\hline
+\textbf{Thao tác mật mã} & \textbf{Kích thước / Cấu hình} & \textbf{Thời gian TB} & \textbf{Thông lượng / Nhận xét thực tiễn} \\ \hline
+AES-256-GCM (mã hóa / giải mã) & 1 KB (500 lần) & 0,007 / 0,004 ms & 135,9 / 255,3 MB/s (chịu chi phí khởi tạo context EVP). \\ \hline
+AES-256-GCM (mã hóa / giải mã) & 100 KB (100 lần) & 0,065 / 0,105 ms & 1 510,0 / 926,5 MB/s. \\ \hline
+AES-256-GCM (mã hóa / giải mã) & 1 MB (30 lần) & 0,763 / 0,823 ms & 1 310,6 / 1 215,2 MB/s. \\ \hline
+AES-256-GCM (mã hóa / giải mã) & 10 MB (10 lần) & 5,137 / 5,601 ms & 1 946,7 / 1 785,4 MB/s (đủ mượt cho tài liệu lớn). \\ \hline
+Argon2id \code{deriveMasterKey} & \code{MIN} (8 KiB, 10 lần) & 0,039 ms & Chỉ dùng trong kiểm thử (nhanh hơn \textbf{$\sim$2 230$\times$}). \\ \hline
+Argon2id \code{deriveMasterKey} & \code{INTERACTIVE} (64 MiB) & 86,971 ms & Cân bằng giữa trải nghiệm đăng nhập ($<$0,1 s) và kháng brute-force. \\ \hline
+\code{PasswordHasher} (HMAC + Argon2id) & \code{INTERACTIVE} (5 lần) & 89,370 / 88,460 ms & Chi phí băm và xác minh tương đương nhau (giảm rò rỉ kênh thời gian). \\ \hline
+Bọc khóa E2EE (X25519 + HKDF + GCM 32 B) & 1 000 lần lặp & 0,106 ms (106,3 $\mu$s) & Nhanh hơn \textbf{$\sim$7$\times$} so với mã hóa lại tệp 1 MB và \textbf{$\sim$48$\times$} với tệp 10 MB; chỉ tốn thêm 92 B/share thay vì 1 MB. \\ \hline
+\end{tabularx}
+\caption{Kết quả đo vi hiệu năng mật mã thực tế trên \code{libsecnote_net.a} và \code{libauth.a}}
+\label{tab:bench}
+\end{table}
+

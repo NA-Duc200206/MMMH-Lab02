@@ -1,0 +1,269 @@
+\section{Thiết kế và kiến trúc}
+
+\subsection{Kiến trúc tổng thể và mục đích thiết kế}
+Hệ thống được thiết kế theo mô hình \textbf{Client--Server Zero-Knowledge} với ranh giới trách nhiệm rõ ràng giữa ba lớp:
+\begin{itemize}
+    \item \textbf{Tầng giao diện người dùng (CLI):} Tương tác qua thực đơn dòng lệnh và chỉ phụ thuộc vào giao diện trừu tượng \code{NoteService}. Nhờ tách biệt này, giao diện CLI hoạt động đồng nhất với cả bản mô phỏng cục bộ (\code{MockService}) lẫn bản mạng thật (\code{RemoteNoteService}) mà không cần chỉnh sửa khi thay đổi logic mật mã hay truyền tải.
+    \item \textbf{Tầng máy khách (Client):} Đảm nhiệm toàn bộ tác vụ mật mã nhạy cảm gồm dẫn xuất khóa chủ từ mật khẩu (Argon2id), sinh khóa ghi chú ngẫu nhiên, mã hóa/giải mã AES-256-GCM, trao đổi khóa X25519 + HKDF-SHA256, ghép/tách khóa \texttt{\#k=} trên URL và xóa sạch khóa khỏi RAM ngay sau khi sử dụng.
+    \item \textbf{Tầng máy chủ (Server):} Đóng vai trò dịch vụ xác thực, lưu trữ mù (blind storage) các bản mã và thực thi quy tắc kiểm soát truy cập (phân quyền sở hữu, kiểm tra hết hạn TTL, đếm lượt xem nguyên tử, thu hồi liên kết). Máy chủ phân tách rõ phân hệ xác thực (\code{UserStore}) và phân hệ nghiệp vụ (\code{ServerDb} + \code{NoteStore} + \code{ShareService}) dù dùng chung một tập tin SQLite.
+\end{itemize}
+
+Bảng~\ref{tab:source-map} ánh xạ đầy đủ cấu trúc 46 tệp mã nguồn, cấu hình CMake và kiểm thử của dự án, cùng mối quan hệ với 3 tệp thực thi được biên dịch.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{3.0cm}|>{\centering\arraybackslash}p{1.2cm}|Y|>{\raggedright\arraybackslash}p{3.2cm}|}
+\hline
+\textbf{Thư mục} & \textbf{Số tệp} & \textbf{Thành phần chính \& Trách nhiệm} & \textbf{Target liên kết} \\ \hline
+\code{auth/} & 12 & \code{password_hasher}, \code{token_service}, \code{user_store}, \code{auth_service}, \code{auth_note_service}, \code{secret_file}: băm Argon2id + pepper, JWT HS256 kèm thu hồi \code{jti}, khóa tạm chống brute-force và quản lý tệp khóa bí mật quyền \code{0600}. & \code{libauth.a} (dùng bởi cả 3 binary) \\ \hline
+\code{common/} & 3 & \code{note_service.h} (giao diện trừu tượng chung), \code{crypto_utils.h} và \code{crypto_utils.cpp} (Base64/Base64URL, CSPRNG, \code{OPENSSL_cleanse}, Argon2id, AES-256-GCM, X25519, HKDF-SHA256). & \code{libsecnote_net.a} \\ \hline
+\code{server/} & 11 & \code{http_server} (\code{libmicrohttpd} + \code{HttpRouter}), \code{server_db} (5 bảng nghiệp vụ), \code{note_store} (lưu file bản mã), \code{share_service} (URL tạm thời, atomic \code{UPDATE}), \code{routes} (18 REST endpoint) và \code{main_server.cpp}. & \code{secnote_server} \\ \hline
+\code{client/} & 10 & \code{cli} (giao diện menu dòng lệnh), \code{api_client} (\code{libcurl}, tự cắt \texttt{\#k=}), \code{remote_note_service} (mã hóa client, E2EE, chia sẻ URL), \code{mock_service}, \code{main_client.cpp} và \code{main_local.cpp}. & \code{secnote_client}, \code{secure_notes} \\ \hline
+\code{cmake/} & 2 & \code{auth.cmake} và \code{net.cmake}: đóng gói target, kiểm tra tương thích \code{SQLite3::SQLite3}/\code{SQLite::SQLite3} và liên kết OpenSSL, libsodium, libmicrohttpd, libcurl. & Cấu hình build CMake \\ \hline
+\code{project_02_test/} & 6+1 & 6 tệp kiểm thử GTest (\code{test_auth}, \code{test_adapter}, \code{test_server_http}, \code{test_note_encryption}, \code{test_access_control}, \code{test_e2ee}) và \code{CMakeLists.txt} đăng ký CTest. & 6 executable test (80 ca) \\ \hline
+\end{tabularx}
+\caption{Bản đồ cấu trúc mã nguồn (\code{project_02_source/}, \code{project_02_test/}) và 3 tệp thực thi}
+\label{tab:source-map}
+\end{table}
+
+\subsection{Các thành phần chính}
+
+\subsubsection{Xác thực người dùng và quản lý phiên}
+Phân hệ xác thực được xây dựng theo khuyến nghị của RFC 9106, RFC 7519 và OWASP~\cite{rfc9106,rfc7519,owasp_auth}:
+\begin{itemize}
+    \item \textbf{Lưu trữ mật khẩu:} Mật khẩu người dùng không bao giờ được lưu dạng rõ. Trước khi băm bằng \textbf{Argon2id} (kháng GPU/ASIC, mỗi tài khoản có salt ngẫu nhiên riêng), mật khẩu được kết hợp với khóa bí mật toàn cục (\textit{pepper}) thông qua HMAC-SHA256; khóa pepper được lưu trong tập tin \code{secrets/pepper.key} với quyền chỉ chủ sở hữu đọc/ghi (\code{0600}).
+    \item \textbf{Kiểm tra đầu vào và chống tấn công:} Tên đăng nhập hợp lệ dài 3--32 ký tự (chữ cái, chữ số, \code{_}, \code{.}, \code{-}), so sánh trùng lặp không phân biệt hoa/thường. Mật khẩu dài 8--128 ký tự, bắt buộc gồm cả chữ cái (hỗ trợ UTF-8 tiếng Việt) và chữ số, chặn trùng tên người dùng và danh sách mật khẩu phổ biến. Tài khoản bị khóa tạm 300 giây sau 5 lần sai liên tiếp; trường hợp người dùng không tồn tại vẫn thực hiện băm giả để giảm nguy cơ dò tài khoản theo thời gian.
+    \item \textbf{Quản lý phiên bằng JWT:} Đăng nhập thành công cấp một mã \textbf{JWT} ký bằng thuật toán \textbf{HS256} (khóa \code{secrets/jwt.key}, thời hạn 1 giờ) kèm mã định danh duy nhất \code{jti} cùng một chuỗi \code{kdf_salt} 16 byte cố định (lưu ở bảng \code{user_kdf_salts}). Mỗi yêu cầu bảo vệ đều gửi kèm header \code{Authorization: Bearer <jwt>}. Khi đăng xuất, \code{jti} được ghi vào bảng \code{revoked_tokens} để thu hồi ngay lập tức.
+\end{itemize}
+
+\subsubsection{Mã hóa phía client (Client-side Encryption)}
+Để đồng thời bảo đảm tính bí mật lẫn tính toàn vẹn mà không phải ghép thủ công hai thuật toán riêng lẻ, nhóm lựa chọn \textbf{AES-256-GCM} theo chuẩn NIST SP 800-38D~\cite{nist_gcm} thông qua giao diện EVP của OpenSSL~\cite{openssl_docs}:
+\begin{itemize}
+    \item \textbf{Lý do chọn chế độ GCM:} Khác với ECB (lộ mẫu dữ liệu) hay CBC (dễ bị tấn công Padding Oracle nếu thiếu MAC), AES-256-GCM là chế độ \textbf{AEAD} cung cấp đồng thời mã hóa đối xứng tốc độ cao và xác thực toàn vẹn thông qua thẻ xác thực (authentication tag) 128-bit. Mọi chỉnh sửa trên bản mã, IV, tag hoặc dữ liệu xác thực bổ sung (AAD) đều bị phát hiện và từ chối giải mã.
+    \item \textbf{Phân cấp khóa hai lớp:} Khi đăng nhập, máy khách tự chạy \textbf{Argon2id} trên mật khẩu và \code{kdf_salt} 16 byte để tạo khóa chủ (\code{master_key}) 256-bit chỉ tồn tại trong RAM. Mỗi khi tải lên ghi chú, máy khách sinh một khóa dữ liệu riêng (\code{note_key}) 256-bit ngẫu nhiên bằng \code{RAND_bytes}. Nội dung tập tin và tên tập tin (\code{encrypted_meta}) được mã hóa bằng \code{note_key} (mỗi phép mã hóa sinh IV 96-bit ngẫu nhiên riêng biệt để tránh tái sử dụng nonce). Sau đó \code{note_key} được bọc lại bằng \code{master_key} qua AES-256-GCM trước khi gửi lên máy chủ.
+    \item \textbf{Lợi ích của thiết kế hai lớp:} Nếu khóa một ghi chú bị lộ qua URL chia sẻ tạm thời, các ghi chú khác và khóa chủ của chủ sở hữu vẫn hoàn toàn an toàn. Đồng thời, khi chia sẻ lại ghi chú, client chỉ cần bọc lại 32 byte \code{note_key} mà không phải mã hóa hay tải lên lại toàn bộ tập tin bản mã.
+\end{itemize}
+
+\subsubsection{Mã hóa đầu-cuối (End-to-End Encryption)}
+Khi chia sẻ ghi chú trực tiếp giữa hai người dùng đã đăng ký, hệ thống sử dụng lược đồ trao đổi khóa \textbf{Diffie-Hellman trên đường cong elliptic X25519} (RFC 7748~\cite{rfc7748}) thông qua \code{libsodium}~\cite{libsodium_docs}, kết hợp hàm dẫn xuất khóa \textbf{HKDF-SHA256} (RFC 5869~\cite{rfc5869}) từ OpenSSL:
+\begin{itemize}
+    \item \textbf{Khóa định danh của người dùng:} Ngay sau khi đăng nhập, máy khách dẫn xuất tất định cặp khóa định danh X25519 (32 byte công khai, 32 byte bí mật) từ \code{master_key} bằng HKDF-SHA256 (với nhãn ngữ cảnh riêng), giữ khóa bí mật trong RAM và tự động công bố khóa công khai lên máy chủ qua API \code{/api/v1/e2ee/public-key}. Nhờ dẫn xuất tất định, người dùng đăng nhập từ thiết bị khác vẫn khôi phục được cùng cặp khóa định danh mà máy chủ không hề biết khóa bí mật.
+    \item \textbf{Tạo khóa phiên duy nhất cho mỗi lần chia sẻ:} Người gửi (Alice) lấy khóa công khai của người nhận (Bob), sinh một \textbf{cặp khóa X25519 tạm thời} (\textit{ephemeral}) chỉ dùng duy nhất một lần, rồi tính bí mật chung $S = \mathrm{X25519}(sk_{\text{eph}}, pk_{\text{Bob}})$. Từ bí mật chung $S$, Alice dùng HKDF-SHA256 kèm chuỗi ngữ cảnh \code{info} gắn kết danh tính hai bên và mã ghi chú (\code{secnote-e2ee-session-v1|<sender>|<recipient>|<note_id>}) để tạo \textbf{khóa phiên 256-bit}. Khóa \code{note_key} được bọc bằng khóa phiên này qua AES-256-GCM và gửi kèm khóa công khai tạm $pk_{\text{eph}}$ lên máy chủ.
+    \item \textbf{Hủy khóa và giải mã phía người nhận:} Ngay sau khi bọc xong khóa, Alice lập tức xóa sạch khóa bí mật tạm $sk_{\text{eph}}$, bí mật chung $S$, khóa phiên và \code{note_key} khỏi bộ nhớ. Về phía Bob, máy khách tải gói chia sẻ E2EE, tự tính lại đúng cùng bí mật chung $S = \mathrm{X25519}(sk_{\text{Bob}}, pk_{\text{eph}})$ và khóa phiên từ cùng chuỗi \code{info}, mở \code{note_key}, tải và giải mã bản mã ghi chú, rồi xóa toàn bộ khóa tạm khỏi RAM.
+    \item \textbf{Phòng vệ điểm yếu đường cong:} Hàm tính bí mật chung X25519 kiểm tra chặt độ dài khóa (32 byte) và từ chối các điểm bậc thấp tạo ra bí mật chung toàn số 0.
+\end{itemize}
+
+\subsubsection{Kiểm soát truy cập theo thời gian (Time-sensitive Access Control)}
+Tính năng chia sẻ bằng liên kết tạm thời được thiết kế theo mô hình \textbf{Zero-Knowledge URL Fragment}:
+\begin{itemize}
+    \item \textbf{Cấu trúc URL tạm thời:} Một liên kết hoàn chỉnh có dạng:
+    \begin{center}
+        \small\texttt{<base\_url>/api/v1/shares/<share\_id>?exp=<unix\_ts>\#k=<base64url(note\_key)>}
+    \end{center}
+    Trong đó \code{share_id} được sinh từ 128-bit ngẫu nhiên an toàn CSPRNG (mã hóa Base64URL dài 22 ký tự, chống đoán mò); \code{exp} là mốc thời gian hết hạn để hiển thị và kiểm tra định dạng; còn \texttt{\#k=} chứa khóa \code{note_key} mã hóa Base64URL chỉ được gắn vào ở phía máy khách sau khi máy chủ trả về phần URL gốc.
+    \item \textbf{Bảo đảm Zero-Knowledge khi mở liên kết:} Theo đặc tả HTTP, phần URL fragment bắt đầu từ ký tự \texttt{\#} không được gửi qua mạng. Để bảo đảm cả ở máy khách CLI, lớp \code{ApiClient} luôn chủ động cắt bỏ toàn bộ phần từ \texttt{\#} trở đi trước khi truyền yêu cầu tới \code{libcurl}. Khi xác thực hợp lệ, máy chủ chỉ trả về \code{ciphertext}, \code{iv}, \code{auth_tag} và \code{encrypted_meta} (tuyệt đối \textbf{không} trả \code{wrapped_key}); máy khách dùng khóa từ \texttt{\#k=} để giải mã cục bộ.
+    \item \textbf{Kiểm tra quy tắc và thu hồi trên máy chủ:} Khi nhận yêu cầu mở liên kết, máy chủ kiểm tra tuần tự: (1) tồn tại \code{share_id} (nếu không trả \code{404}); (2) nếu liên kết bật \code{require_auth} mà thiếu JWT hợp lệ thì trả \code{401} và \textbf{không trừ lượt xem}; (3) trạng thái đã thu hồi, hết hạn hoặc hết lượt thì trả \code{410 Gone}; (4) nếu thời gian hiện tại $\ge$ \code{expires_at}, thực hiện \textit{lazy cleanup} cập nhật trạng thái thành \code{EXPIRED} và trả \code{410}; (5) thực hiện câu lệnh SQL \code{UPDATE} có điều kiện nguyên tử để tăng \code{current_views} và tự động chuyển sang \code{EXHAUSTED} khi chạm ngưỡng \code{max_views} (0 nghĩa là không giới hạn). Chủ sở hữu có thể thu hồi tức thì một liên kết theo \code{share_id} hoặc thu hồi toàn bộ liên kết đang hoạt động của ghi chú theo \code{note_id}.
+    \item \textbf{Đánh giá đơn giản hóa có chủ đích:} Vì mọi metadata (\code{expires_at}, \code{max_views}, \code{require_auth}, \code{status}) đều do máy chủ nắm giữ trong SQLite và tra cứu theo \code{share_id} ngẫu nhiên 128-bit, việc sửa tham số \code{exp} trên URL không thể kéo dài thời gian sống nên không cần thêm chữ ký HMAC dư thừa trên URL hay luồng nền quét định kỳ nặng nề.
+\end{itemize}
+
+Bảng~\ref{tab:crypto-params} tổng hợp chính xác toàn bộ thuật toán, kích thước khóa và tham số mật mã được cấu hình trong mã nguồn.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{2.9cm}|>{\raggedright\arraybackslash}p{3.0cm}|Y|}
+\hline
+\textbf{Cơ chế} & \textbf{Thuật toán / Thư viện} & \textbf{Tham số cấu hình chính xác trong mã nguồn} \\ \hline
+Băm mật khẩu (server) & HMAC-SHA256 + Argon2id13 (\code{libsodium}) & Prehash bằng khóa pepper 32 B suy ra qua BLAKE2b từ \code{secrets/pepper.key} ($\ge$ 16 B, quyền \code{0600}); Argon2id: \code{OPSLIMIT=2}, \code{MEMLIMIT=64 MiB} (\code{INTERACTIVE}) hoặc \code{1 / 8 KiB} (\code{Low} cho test). \\ \hline
+Phiên đăng nhập & JWT HS256 (\code{libsodium}) & Khóa ký \code{secrets/jwt.key} ($\ge$ 32 B, quyền \code{0600}), thời hạn \code{3600 s}, kích thước tối đa \code{4096 B}, lưu \code{jti} thu hồi khi đăng xuất. \\ \hline
+Dẫn xuất Master Key & Argon2id13 (\code{libsodium}) & Đầu vào: mật khẩu + \code{kdf_salt} cố định \code{16 B} từ server; đầu ra: \code{32 B} (\code{256-bit}); chi phí \code{INTERACTIVE} (64 MiB) khi chạy thật, \code{MIN} (8 KiB) khi test. \\ \hline
+Mã hóa ghi chú \& bọc khóa & AES-256-GCM (\code{OpenSSL EVP}) & Khóa \code{32 B} (ngẫu nhiên CSPRNG \code{RAND_bytes}), IV \code{12 B} (96-bit) sinh mới mỗi lần mã hóa, auth tag \code{16 B} (128-bit); metadata đóng gói \code{[12B IV | 16B TAG | ct]}. \\ \hline
+Trao đổi khóa E2EE & X25519 + HKDF-SHA256 & Cặp khóa \code{32 B} (chặn bí mật chung toàn 0); seed định danh \code{info = "secnote-e2ee-x25519-v1"}; khóa phiên \code{info = "secnote-e2ee-session-v1|<sender>|}\allowbreak\code{<recipient>|<note_id>"}. \\ \hline
+Định danh \& giới hạn URL & CSPRNG + Base64URL (không padding) & \code{note_id}: \code{9 B} (72-bit, 12 ký tự); \code{share_id}: \code{16 B} (128-bit, 22 ký tự); TTL URL: \code{1 s .. 30 ngày} (\code{2 592 000 s}); \code{max_views >= 0} (0 = không giới hạn). \\ \hline
+\end{tabularx}
+\caption{Tổng hợp các thông số mật mã đang cấu hình trong \code{SecNote}}
+\label{tab:crypto-params}
+\end{table}
+
+\subsection{Công nghệ, công cụ và thư viện sử dụng}
+Toàn bộ công cụ và thư viện trong dự án đều là mã nguồn mở phổ biến, được cộng đồng bảo mật công nhận và duy trì tích cực. Bảng~\ref{tab:libs} thống kê tên, phiên bản chính xác trên môi trường biên dịch/kiểm thử cùng đánh giá mức độ đạt chuẩn của từng thành phần.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{2.5cm}|>{\raggedright\arraybackslash}p{2.7cm}|>{\centering\arraybackslash}p{1.4cm}|Y|}
+\hline
+\textbf{Vai trò} & \textbf{Công cụ / Thư viện} & \textbf{Phiên bản} & \textbf{Đánh giá chuẩn \& Mục đích sử dụng} \\ \hline
+Ngôn ngữ \& Chuẩn & C++ (ISO/IEC 14882) & C++17 & Ngôn ngữ nằm trong danh sách cho phép của đề bài, hiệu năng cao, kiểm soát bộ nhớ khóa chặt chẽ qua RAII. \\ \hline
+Trình biên dịch & GCC (\code{g++}) & 16.2.1 & Trình biên dịch chuẩn trên Linux; biên dịch bật cảnh báo nghiêm ngặt (\code{-Wall -Wextra}) đạt 0 cảnh báo. \\ \hline
+Hệ thống build & CMake & 4.5.1 & Công cụ build đa nền tảng (Linux, Windows, macOS), tự động quản lý thư viện và tích hợp CTest. \\ \hline
+Mật mã đối xứng, KDF \& RNG & OpenSSL (\code{libcrypto}) & 4.1.1 & Thư viện mật mã công nghiệp đạt chuẩn rộng rãi. Dùng \code{EVP_aes_256_gcm}, \code{EVP_PKEY_HKDF}, \code{RAND_bytes}, \code{HMAC-SHA256} và \code{OPENSSL_cleanse}~\cite{openssl_docs}. \\ \hline
+Mật mã hiện đại & libsodium & 1.0.22 & Thư viện mật mã cấp cao, thiết kế an toàn mặc định và kháng kênh kề. Dùng \code{Argon2id} (\code{crypto_pwhash}), \code{X25519} (\code{crypto_scalarmult}) và Base64/Base64URL~\cite{libsodium_docs}. \\ \hline
+Cơ sở dữ liệu & SQLite3 & 3.54.1 & CSDL nhúng ổn định, hỗ trợ transaction ACID, khóa ngoại \code{ON DELETE CASCADE}, chế độ \code{WAL} và câu lệnh chuẩn bị sẵn chống SQL injection. \\ \hline
+Máy chủ HTTP & libmicrohttpd & 1.0.11 & Thư viện máy chủ HTTP C nhẹ của GNU, xử lý đa luồng ổn định trên mạng nội bộ và localhost. \\ \hline
+Máy khách HTTP & libcurl & 8.23.0 & Thư viện HTTP client tiêu chuẩn, tin cậy, hỗ trợ đầy đủ phương thức REST và header \code{Authorization}. \\ \hline
+Định dạng dữ liệu & nlohmann/json & 3.12.0 & Thư viện JSON header-only phổ biến nhất cho C++ hiện đại, cú pháp rõ ràng, kiểm tra kiểu dữ liệu an toàn. \\ \hline
+Kiểm thử & GoogleTest (GTest) & 1.18.0 & Framework kiểm thử đơn vị và tích hợp chuẩn cho C++, chạy tự động qua CTest. \\ \hline
+\end{tabularx}
+\caption{Tổng hợp ngôn ngữ, công cụ và thư viện sử dụng (kiểm tra trên môi trường Linux)}
+\label{tab:libs}
+\end{table}
+
+\subsection{Sơ đồ thiết kế và luồng hoạt động}
+Hình~\ref{fig:arch} minh họa kiến trúc phân tách Client--Server Zero-Knowledge của hệ thống SecNote, trong khi các Hình~\ref{fig:upload-flow}, \ref{fig:e2ee-flow} và~\ref{fig:share-flow} mô tả chi tiết luồng hoạt động của ba cơ chế mật mã cốt lõi.
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}
+    % Client column (x = 0)
+    \node[box, text width=3.8cm, minimum height=0.85cm] (cli) at (0, 1.5) {\textbf{Giao diện CLI}\\\scriptsize \code{cli.cpp}};
+    \node[box, text width=3.8cm, minimum height=0.95cm] (rns) at (0, 0.0) {\textbf{RemoteNoteService}\\\scriptsize \code{CryptoUtils} (AES-GCM, X25519)};
+    \node[box, text width=3.8cm, minimum height=0.85cm] (api) at (0, -1.5) {\textbf{ApiClient (\code{libcurl})}\\\scriptsize Cắt fragment \texttt{\#k=}};
+
+    % Server column (http at x = 6.4, services at x = 10.95)
+    \node[box, text width=2.8cm, minimum height=0.95cm] (http) at (6.4, 0.0) {\textbf{HttpServer}\\\scriptsize \code{Router} (\code{libmicrohttpd})};
+    \node[box, text width=3.0cm, minimum height=0.85cm] (auth) at (10.95, 1.5) {\textbf{AuthService}\\\scriptsize Argon2id + pepper, JWT};
+    \node[box, text width=3.0cm, minimum height=0.85cm] (share) at (10.95, 0.0) {\textbf{ShareService}\\\scriptsize TTL, \code{max_views}};
+    \node[box, text width=3.0cm, minimum height=0.85cm] (nstore) at (10.95, -1.5) {\textbf{NoteStore}\\\scriptsize Lưu/đọc bản mã};
+
+    % Storage column (x = 16.3)
+    \node[storebox, text width=3.2cm, minimum height=2.35cm] (sqlite) at (16.3, 0.75) {\textbf{SQLite3 (\code{notes.db})}\\\scriptsize \code{users}, \code{revoked_tokens}\\\scriptsize \code{user_kdf_salts}, \code{notes}\\\scriptsize \code{share_links}\\\scriptsize \code{e2ee_public_keys}\\\scriptsize \code{e2ee_shares}};
+    \node[storebox, text width=3.2cm, minimum height=0.85cm] (disk) at (16.3, -1.5) {\textbf{Đĩa (\code{storage/})}\\\scriptsize \code{<note_id>.bin}};
+
+    % Group containers using fit (identical top/bottom edges via sqlite/nstore)
+    \begin{scope}[on background layer]
+        \node[groupbox, inner sep=10pt, fit=(cli)(rns)(api)(cli |- sqlite.north)(api |- nstore.south)] (clientbox) {};
+        \node[groupbox, inner sep=10pt, fit=(http)(auth)(share)(nstore)(http |- sqlite.north)(nstore.south)] (serverbox) {};
+        \node[groupbox, inner sep=10pt, fit=(sqlite)(disk)] (storeboxbg) {};
+    \end{scope}
+
+    % Group headers
+    \node[font=\footnotesize\bfseries, text=sectioncolor, anchor=south] at ([yshift=4pt]clientbox.north) {Máy khách (RAM giữ khóa)};
+    \node[font=\footnotesize\bfseries, text=sectioncolor, anchor=south] at ([yshift=4pt]serverbox.north) {Máy chủ (Zero-Knowledge)};
+    \node[font=\footnotesize\bfseries, text=sectioncolor, anchor=south] at ([yshift=4pt]storeboxbg.north) {Lưu trữ};
+
+    % Client internal arrows
+    \draw[flow] (cli.south) -- (rns.north);
+    \draw[flow] (rns.south) -- (api.north);
+
+    % Client <-> Server (orthogonal, wide gap)
+    \draw[flow] (api.east) -- (3.45, -1.5) -- (3.45, 0.0) -- (http.west);
+    \node[lbl, fill=white, font=\tiny, inner sep=2pt] at (3.45, -0.75) {HTTP JSON\\Bearer JWT};
+
+    % Server router bus (orthogonal)
+    \draw[line width=0.7pt, draw=black!75] (http.east) -- (8.65, 0.0);
+    \draw[line width=0.7pt, draw=black!75] (8.65, 1.5) -- (8.65, -1.5);
+    \draw[flow] (8.65, 1.5) -- (auth.west);
+    \draw[flow] (8.65, 0.0) -- (share.west);
+    \draw[flow] (8.65, -1.5) -- (nstore.west);
+    \draw[flow] (share.south) -- (nstore.north);
+
+    % Server -> Storage bus (orthogonal, completely outside both group boxes)
+    \draw[line width=0.7pt, draw=black!75] (auth.east) -- (13.7, 1.5);
+    \draw[line width=0.7pt, draw=black!75] (share.east) -- (13.7, 0.0);
+    \draw[line width=0.7pt, draw=black!75] (nstore.east) -- (13.7, -1.5);
+    \draw[line width=0.7pt, draw=black!75] (13.7, 1.5) -- (13.7, -1.5);
+    \draw[flow] (13.7, 0.75) -- (sqlite.west);
+    \draw[flow] (13.7, -1.5) -- (disk.west);
+
+    % Minimalist note aligned cleanly below client box
+    \node[note, text width=4.3cm, font=\scriptsize, below=0.35cm of clientbox] {Plaintext, \code{master_key}, \code{note_key}\\và \texttt{\#k=} không rời máy khách dạng rõ.};
+\end{tikzpicture}%
+}
+\caption{Kiến trúc tổng thể hệ thống Client--Server Zero-Knowledge SecNote}
+\label{fig:arch}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}
+    \node[actor] (c) at (0,0) {Client (\code{RemoteNoteService})};
+    \node[actor] (s) at (6.2,0) {Server (\code{routes} + \code{NoteStore})};
+    \node[actor] (d) at (12.4,0) {SQLite \& Đĩa};
+
+    \draw[lifeline] (c.south) -- (0,-9.0);
+    \draw[lifeline] (s.south) -- (6.2,-9.0);
+    \draw[lifeline] (d.south) -- (12.4,-9.0);
+
+    \draw[flow] (0,-1.05) -- node[lbl, above=1pt] {1. Đăng nhập (\code{username}, \code{password})} (6.2,-1.05);
+    \draw[rflow] (6.2,-1.75) -- node[lbl, above=1pt] {2. Trả \code{JWT} + \code{kdf_salt} (16 B)} (0,-1.75);
+    \node[secbox, text width=3.9cm] at (0,-2.65) {3. Argon2id(\code{pass}, \code{salt}) $\Rightarrow$ \code{master_key} (RAM)};
+
+    \node[secbox, text width=4.2cm] at (0,-3.9) {4. Sinh \code{note_key} (32 B); mã hóa nội dung \& tên file (AES-GCM); bọc \code{note_key} bằng \code{master_key}};
+    \draw[flow] (0,-5.15) -- node[lbl, above=1pt] {5. \code{POST /api/v1/notes} (bản mã, tag, \code{wrapped_key})} (6.2,-5.15);
+    \draw[flow] (6.2,-5.85) -- node[lbl, above=1pt] {6. Ghi \code{<note_id>.bin} \& bảng \code{notes}} (12.4,-5.85);
+    \draw[rflow] (6.2,-6.5) -- node[lbl, above=1pt] {7. Trả \code{201 Created} + \code{note_id}} (0,-6.5);
+
+    \draw[flow] (0,-7.2) -- node[lbl, above=1pt] {8. \code{GET /api/v1/notes/<note_id>} + JWT} (6.2,-7.2);
+    \draw[rflow] (6.2,-7.85) -- node[lbl, above=1pt] {9. Trả bản mã, IV, tag, \code{wrapped_key}} (0,-7.85);
+    \node[secbox, text width=4.1cm] at (0,-8.65) {10. Mở \code{note_key}, giải mã \& xác thực tag; xóa khóa khỏi RAM};
+\end{tikzpicture}%
+}
+\caption{Sơ đồ luồng đăng nhập, tải lên và tải xuống ghi chú mã hóa phía client}
+\label{fig:upload-flow}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}
+    \node[actor] (a) at (0,0) {Người gửi (Alice)};
+    \node[actor] (s) at (6.2,0) {Server (\code{/api/v1/e2ee/*})};
+    \node[actor] (b) at (12.4,0) {Người nhận (Bob)};
+
+    \draw[lifeline] (a.south) -- (0,-8.8);
+    \draw[lifeline] (s.south) -- (6.2,-8.8);
+    \draw[lifeline] (b.south) -- (12.4,-8.8);
+
+    \draw[flow] (12.4,-1.05) -- node[lbl, above=1pt] {1. \code{PUT /e2ee/public-key} ($pk_{\text{Bob}}$)} (6.2,-1.05);
+    \draw[flow] (0,-1.7) -- node[lbl, above=1pt] {2. \code{GET /e2ee/public-key/bob}} (6.2,-1.7);
+    \draw[rflow] (6.2,-2.35) -- node[lbl, above=1pt] {3. Trả $pk_{\text{Bob}}$ (32 B)} (0,-2.35);
+
+    \node[secbox, text width=4.3cm] at (0,-3.5) {4. Sinh ($sk_{\text{eph}}, pk_{\text{eph}}$); $S = \mathrm{X25519}(sk_{\text{eph}}, pk_{\text{Bob}})$\\$K_s = \mathrm{HKDF}(S, \text{info})$; bọc \code{note_key}; hủy $sk_{\text{eph}}, S, K_s$};
+
+    \draw[flow] (0,-4.95) -- node[lbl, above=1pt] {5. \code{POST /e2ee/shares} ($pk_{\text{eph}}$, khóa bọc, IV, tag)} (6.2,-4.95);
+    \draw[rflow] (6.2,-5.6) -- node[lbl, above=1pt] {6. Trả \code{201} + \code{e2ee_share_id}} (0,-5.6);
+
+    \draw[flow] (12.4,-6.3) -- node[lbl, above=1pt] {7. \code{GET /e2ee/shares/<id>} + JWT Bob} (6.2,-6.3);
+    \draw[rflow] (6.2,-6.95) -- node[lbl, above=1pt] {8. Trả $pk_{\text{eph}}$, khóa bọc, ciphertext} (12.4,-6.95);
+    \node[secbox, text width=4.3cm] at (12.4,-8.05) {9. $S = \mathrm{X25519}(sk_{\text{Bob}}, pk_{\text{eph}})$; $K_s = \mathrm{HKDF}(S, \text{info})$\\Mở \code{note_key}, giải mã; hủy $S, K_s, \text{note\_key}$};
+\end{tikzpicture}%
+}
+\caption{Sơ đồ luồng chia sẻ ghi chú mã hóa đầu-cuối (E2EE) với X25519 và HKDF-SHA256}
+\label{fig:e2ee-flow}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}
+    \node[actor] (a) at (0,0) {Chủ sở hữu (Alice)};
+    \node[actor] (s) at (6.4,0) {Server (\code{ShareService})};
+    \node[actor] (g) at (12.8,0) {Người nhận / Khách};
+
+    \draw[lifeline] (a.south) -- (0,-11.2);
+    \draw[lifeline] (s.south) -- (6.4,-11.2);
+    \draw[lifeline] (g.south) -- (12.8,-11.2);
+
+    \draw[flow] (0,-1.0) -- node[lbl, above=1pt] {1. \code{POST /shares} (\code{note_id}, TTL, \code{max_views})} (6.4,-1.0);
+    \node[secbox, text width=4.3cm] at (6.4,-2.2) {2. Xác minh chủ sở hữu\\Sinh \code{share_id} 128-bit CSPRNG\\Lưu dòng \code{ACTIVE} vào \code{share_links}};
+    \draw[rflow] (6.4,-3.75) -- node[lbl, above=1pt] {3. Trả \code{share_url_base} (không có khóa)} (0,-3.75);
+    \node[secbox, text width=4.2cm] at (0,-4.75) {4. Gắn \texttt{\#k=Base64URL(note\_key)}\\Xóa \code{note_key} khỏi RAM};
+    \draw[oobsflow] (0,-6.05) -- node[lbl, above=1pt] {5. Gửi URL đầy đủ (gồm \texttt{\#k=}) qua kênh riêng} (12.8,-6.05);
+
+    \node[secbox, text width=4.0cm] at (12.8,-7.0) {6. Tách \texttt{\#k=} cục bộ\\Cắt bỏ fragment trước khi gửi};
+    \draw[flow] (12.8,-8.25) -- node[lbl, above=1pt] {7. \code{GET /shares/<id>?exp=...} (không \texttt{\#k=})} (6.4,-8.25);
+    \node[secbox, text width=4.4cm] at (6.4,-9.4) {8. Kiểm tra \code{require_auth} (401)\\Hết hạn lazy (410), \code{UPDATE} nguyên tử\\(\code{current_views + 1})};
+    \draw[rflow] (6.4,-10.85) -- node[lbl, above=1pt] {9. Trả bản mã, IV, tag (không \code{wrapped_key})} (12.8,-10.85);
+\end{tikzpicture}%
+}
+\caption{Sơ đồ luồng tạo và xác thực URL chia sẻ tạm thời Zero-Knowledge}
+\label{fig:share-flow}
+\end{figure}
+

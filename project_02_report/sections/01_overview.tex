@@ -1,0 +1,77 @@
+\section{Tổng quan ứng dụng}
+
+\subsection{Mục tiêu ứng dụng}
+\textbf{SecNote} là nền tảng chia sẻ ghi chú bảo mật hoạt động theo mô hình \textit{client--server} trong mạng nội bộ (LAN) hoặc trên cùng một máy tính cá nhân. Ghi chú có thể là bất kỳ tập tin nào như \code{.txt}, \code{.pdf}, \code{.docx} hoặc dữ liệu nhị phân tùy ý. Mục tiêu cốt lõi của hệ thống là đảm bảo ba tính chất bảo mật then chốt:
+\begin{itemize}
+    \item \textbf{Tính bí mật (Confidentiality) và Zero-Knowledge:} Dữ liệu ghi chú cùng tên tập tin được mã hóa ngay trên máy khách trước khi gửi qua mạng. Máy chủ chỉ lưu trữ bản mã, thẻ xác thực và khóa đã được bọc, hoàn toàn không có khả năng đọc nội dung gốc hay sở hữu khóa giải mã ghi chú.
+    \item \textbf{Tính toàn vẹn (Integrity) và xác thực dữ liệu (Authenticity):} Mọi bản mã, dữ liệu siêu mô tả và khóa bọc đều được bảo vệ bằng chế độ mã hóa có xác thực (AEAD), giúp phát hiện ngay lập tức mọi hành vi sửa đổi dù chỉ một bit.
+    \item \textbf{Kiểm soát truy cập an toàn và linh hoạt:} Hỗ trợ xác thực người dùng bằng mật khẩu kết hợp phiên JWT, chia sẻ trực tiếp giữa hai người dùng bằng mã hóa đầu-cuối (E2EE) và chia sẻ qua liên kết URL tạm thời có giới hạn thời gian hết hạn cùng số lượt truy cập.
+\end{itemize}
+
+\subsection{Hướng dẫn biên dịch và chạy chương trình}
+\textbf{Yêu cầu môi trường:} Trình biên dịch hỗ trợ chuẩn \textbf{C++17} (như GCC, Clang hoặc MSVC), \textbf{CMake} ($\ge 3.16$), \textbf{pkg-config} và các thư viện phát triển: \code{OpenSSL}, \code{libsodium}, \code{SQLite3}, \code{nlohmann_json}, \code{libmicrohttpd}, \code{libcurl} cùng \code{GoogleTest} (cho bộ kiểm thử).
+
+\textbf{Bước 1 -- Biên dịch ứng dụng từ \code{project_02_source}:}
+\begin{verbatim}
+cmake -S project_02_source -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j
+\end{verbatim}
+Quá trình biên dịch sinh ra 3 tệp thực thi trong thư mục \code{build/}: \code{secnote_server} (máy chủ HTTP), \code{secnote_client} (máy khách CLI kết nối máy chủ) và \code{secure_notes} (chế độ mô phỏng cục bộ phục vụ kiểm tra giao diện nhanh).
+
+\textbf{Bước 2 -- Khởi chạy hệ thống Client--Server:}
+Mở hai cửa sổ terminal tại thư mục gốc dự án:
+\begin{verbatim}
+# Terminal 1: Khởi động máy chủ (mặc định http://127.0.0.1:8080)
+./build/secnote_server
+
+# Terminal 2: Khởi động máy khách CLI
+./build/secnote_client
+\end{verbatim}
+Khi khởi động, máy chủ tự động tạo các thư mục \code{secrets/} (lưu khóa bí mật \code{pepper.key}, \code{jwt.key}), \code{data/notes.db} (cơ sở dữ liệu SQLite dùng chung) và \code{storage/} (lưu tập tin bản mã). Khi kết nối trong mạng LAN hoặc qua môi trường có HTTP proxy, có thể cấu hình qua các biến môi trường ở Bảng~\ref{tab:env-vars}.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.22}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{4.3cm}|>{\centering\arraybackslash}p{4.7cm}|Y|}
+\hline
+\textbf{Biến môi trường} & \textbf{Mặc định} & \textbf{Mục đích} \\ \hline
+\code{SECNOTE_HOST} & \code{127.0.0.1} & Địa chỉ IP lắng nghe của máy chủ (đặt \code{0.0.0.0} khi chạy LAN). \\ \hline
+\code{SECNOTE_PORT} & \code{8080} & Cổng TCP lắng nghe của máy chủ HTTP. \\ \hline
+\code{SECNOTE_DB_PATH} & \code{data/notes.db} & Đường dẫn tới tập tin cơ sở dữ liệu SQLite. \\ \hline
+\code{SECNOTE_STORAGE_DIR} & \code{storage} & Thư mục lưu trữ các tập tin bản mã \code{<note_id>.bin}. \\ \hline
+\code{SECNOTE_SERVER_URL} & \code{http://127.0.0.1:8080} & Địa chỉ máy chủ mà \code{secnote_client} kết nối tới. \\ \hline
+\end{tabularx}
+\caption{Các biến môi trường cấu hình \code{secnote_server} và \code{secnote_client}}
+\label{tab:env-vars}
+\end{table}
+
+\textbf{Bước 3 -- Biên dịch và chạy kiểm thử tự động:}
+\small
+\begin{verbatim}
+cmake -S project_02_test -B build-test -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-test -j
+NO_PROXY=127.0.0.1,localhost ctest --test-dir build-test --output-on-failure
+\end{verbatim}
+\normalsize
+Lưu ý: biến \code{NO_PROXY} giúp \code{libcurl} không chuyển hướng nhầm yêu cầu \code{127.0.0.1} qua HTTP proxy nếu hệ thống có cấu hình biến môi trường proxy.
+
+\subsection{Các chức năng đã triển khai}
+Ứng dụng hoàn thiện đầy đủ 4 nhóm chức năng cốt lõi theo yêu cầu đề bài:
+\begin{itemize}
+    \item \textbf{Xác thực người dùng và quản lý phiên:} Đăng ký tài khoản với kiểm tra độ mạnh mật khẩu (hỗ trợ cả ký tự tiếng Việt UTF-8), đăng nhập nhận JWT token kèm \code{kdf_salt}, đăng xuất thu hồi token ngay lập tức.
+    \item \textbf{Mã hóa và quản lý ghi chú phía client:} Tải lên tập tin bất kỳ (mã hóa cả nội dung lẫn tên tập tin bằng AES-256-GCM với khóa 256-bit riêng cho từng ghi chú), liệt kê ghi chú, tải về và giải mã có xác thực toàn vẹn, xóa ghi chú khỏi cả cơ sở dữ liệu lẫn đĩa.
+    \item \textbf{Chia sẻ ghi chú mã hóa đầu-cuối (E2EE):} Tự động đăng ký khóa công khai X25519 khi đăng nhập, chia sẻ ghi chú trực tiếp cho người dùng khác bằng trao đổi khóa Diffie-Hellman (X25519) + HKDF-SHA256, nhận và giải mã phía người nhận, thu hồi quyền chia sẻ E2EE.
+    \item \textbf{Chia sẻ qua URL tạm thời giới hạn truy cập:} Tạo URL chia sẻ Zero-Knowledge chứa khóa trong URL fragment (\texttt{\#k=}), giới hạn thời gian sống (TTL), giới hạn số lượt xem tối đa, hỗ trợ mở URL bởi khách chưa đăng nhập hoặc bắt buộc đăng nhập (\code{require_auth}), và hủy chia sẻ bất kỳ lúc nào.
+\end{itemize}
+
+\subsection{Tính năng nâng cao}
+Bên cạnh các yêu cầu cơ bản, nhóm bổ sung nhiều cơ chế tăng cường bảo mật thực tiễn:
+\begin{itemize}
+    \item \textbf{Chống tấn công vét cạn và rò rỉ kênh thời gian:} Tự động khóa tạm tài khoản 300 giây sau 5 lần đăng nhập sai liên tiếp; luôn thực hiện một lượt kiểm tra băm giả (\code{dummyHash}) khi tên đăng nhập không tồn tại để cân bằng thời gian phản hồi.
+    \item \textbf{Tự động nâng cấp băm yếu và thu hồi JWT tức thì:} Khi người dùng đăng nhập thành công với bản băm mật khẩu dùng tham số cũ, hệ thống tự động băm lại theo cấu hình mạnh hơn; khi đăng xuất, mã định danh \code{jti} được lưu vào danh sách thu hồi trong SQLite để vô hiệu hóa token ngay cả khi chưa hết hạn.
+    \item \textbf{Bảo vệ tên tập tin và kiến trúc khóa hai lớp:} Không chỉ nội dung mà tên gốc tập tin cũng được mã hóa bằng AES-256-GCM (\code{encrypted_meta}); mỗi ghi chú có khóa riêng (\code{note_key}) được bọc bằng khóa chủ (\code{master_key}) dẫn xuất từ mật khẩu phía client.
+    \item \textbf{Chống tranh chấp đồng thời (Race Condition):} Lượt truy cập URL chia sẻ được kiểm tra và cập nhật nguyên tử ngay trong một câu lệnh SQL có điều kiện, đảm bảo liên kết \code{max_views = 1} không thể bị mở hai lần bởi các yêu cầu song song.
+    \item \textbf{Thu hồi linh hoạt và xóa khóa an toàn trong RAM:} Chủ sở hữu có thể hủy chia sẻ bằng mã liên kết (\code{share_id}) hoặc hủy toàn bộ liên kết đang mở của một ghi chú bằng \code{note_id}. Mọi khóa nhạy cảm (\code{master_key}, \code{note_key}, khóa bí mật X25519 tạm thời, bí mật chung, khóa phiên) đều được xóa sạch khỏi bộ nhớ qua cơ chế RAII kết hợp \code{OPENSSL_cleanse}.
+\end{itemize}
+

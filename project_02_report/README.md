@@ -4,8 +4,9 @@
 
 ```text
 .
-├── main.tex                    # File nội dung chính của báo cáo
+├── main.tex                    # File gốc nạp các phần từ sections/
 ├── main.pdf                    # File PDF kết quả xuất ra ở thư mục gốc
+├── sections/                   # Từng chương/phần của báo cáo (00_frontmatter..06_future_work)
 ├── hcmus-report-template.sty   # File cấu hình gói lệnh, định dạng trang, header/footer
 ├── citations.bib               # File tài liệu tham khảo (BibTeX)
 ├── images/                     # Thư mục chứa hình ảnh (logo trường, hình minh họa...)

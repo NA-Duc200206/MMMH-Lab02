@@ -9,6 +9,7 @@
 \usepackage{adjustbox}
 \usepackage{tabularx}
 \usepackage{hcmus-report-template}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, fit, backgrounds, calc}
 \renewcommand{\baselinestretch}{1.3}
 \geometry{bottom=1in, top=1.1in}
 
@@ -20,14 +21,17 @@
 \newcommand{\reporttitle}{BÁO CÁO LAB02}
 
 \newcommand{\studentname}{
-\begin{tabular}{lll}
-            1. & \textit{[Chưa cập nhật]} &\hspace{1cm} MSSV: -- \\
-        \end{tabular}
+\begin{tabular}{ll}
+    \textbf{Nhóm sinh viên:} & 24120506 - Phan Thế Minh Trí \\
+    & 24120445 - Vũ Hồ Nguyên Thắng \\
+    & 24120289 - Nguyễn Anh Đức \\
+    & 24120006 - Đào Thanh Phong \\
+\end{tabular}
 }
 \newcommand{\teachername}{\textbf{Thầy Trần Hải Anh Điền}}
 
 % Header
-\setlength{\headheight}{55pt}
+\setlength{\headheight}{56pt}
 \lhead{\raisebox{-1cm}{
 \raisebox{-0.5cm}{\includegraphics[scale=0.040]{images/hcmus.png}}
     \begin{tabular}{l}
@@ -49,8 +53,22 @@
 \renewcommand{\footrulewidth}{0.4pt}
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 \newcommand{\code}[1]{\texttt{\detokenize{#1}}}
-\newcommand{\todo}[1]{\textcolor{gray}{\textit{[TODO: #1]}}}
 \sloppy
+
+% Kiểu tối giản dùng chung cho các sơ đồ TikZ (tông xám học thuật + điểm nhấn sectioncolor)
+\tikzset{
+    box/.style={draw=black!65, fill=white, rounded corners=2pt, minimum height=0.8cm, align=center, font=\footnotesize, inner sep=5pt, line width=0.65pt},
+    secbox/.style={draw=black!50, fill=black!3, rounded corners=2pt, minimum height=0.75cm, align=center, font=\scriptsize, inner sep=4.5pt, line width=0.6pt},
+    storebox/.style={draw=black!65, fill=black!4, rounded corners=2pt, minimum height=0.8cm, align=center, font=\footnotesize, inner sep=5pt, line width=0.65pt},
+    groupbox/.style={draw=black!35, fill=black!1.5, rounded corners=3pt, line width=0.6pt},
+    actor/.style={draw=sectioncolor, fill=sectioncolor!7, text=black, rounded corners=2pt, minimum width=3.6cm, minimum height=0.7cm, align=center, font=\footnotesize\bfseries, line width=0.75pt},
+    lifeline/.style={dashed, black!35, line width=0.55pt},
+    flow/.style={-{Stealth[length=2.1mm, width=1.4mm]}, line width=0.7pt, draw=black!75},
+    rflow/.style={-{Stealth[length=2.1mm, width=1.4mm]}, line width=0.7pt, dashed, draw=black!60},
+    oobsflow/.style={-{Stealth[length=2.1mm, width=1.4mm]}, line width=0.7pt, densely dotted, draw=black!70},
+    lbl/.style={font=\scriptsize, text=black!85, fill=white, inner sep=1.5pt, align=center},
+    note/.style={draw=black!45, dashed, fill=white, rounded corners=2pt, font=\scriptsize, text=black!80, align=center, inner sep=4pt, line width=0.55pt}
+}
 
 % ============ DOCUMENT ============
 
@@ -58,167 +76,16 @@
 \pagenumbering{gobble}
 \hypersetup{pageanchor=false}
 
-% =========== Tiêu đề =============
-\begin{titlepage}
-
-\begin{tikzpicture}[remember picture, overlay]
-  \draw[line width=5pt, draw=blue!60!black]
-    ([xshift=1cm, yshift=-1cm]current page.north west)
-    rectangle
-    ([xshift=-1cm, yshift=1.1cm]current page.south east);
-\end{tikzpicture}
-
-\newcommand{\HRule}{\rule{\linewidth}{0.5mm}}
-\centering
-
-\vspace{-1cm}
-\textsc{\LARGE đại học quốc gia thành phố hồ chí minh}\\[0.3cm]
-\textsc{\Large trường đại học khoa học tự nhiên}\\[0.5cm]
-\textsc{\Large -- khoa công nghệ thông tin --}\\[0.5cm]
-
-\includegraphics[scale=.180]{images/hcmus.png}\\[0.6cm]
-
-\HRule \\[0.4cm]
-{
-\large{\bfseries{\reporttitle}}\\[0.5cm]
-\huge{\bfseries{\reportname}}
-}\\[0.4cm]
-\HRule \\[0.5cm]
-
-\textbf{\Large Môn học: \coursename}\\[1.5cm]
-
-\underline{Giảng viên hướng dẫn:} \teachername\\[0.7cm]
-Sinh viên thực hiện \\[0.5cm] \studentname\\[1cm]
-
-{\large \today}\\
-\vfill
-\end{titlepage}
-\clearpage
-\hypersetup{pageanchor=true}
-\pagenumbering{arabic}
-\setcounter{page}{1}
-
-% ======== BẢNG ĐÓNG GÓP CÔNG VIỆC ========
-\newpage
-\pagestyle{fancy}
-\begin{center}
-    \Large\textbf{BẢNG ĐÓNG GÓP CÔNG VIỆC}\\[0.8cm]
-\end{center}
-
-\renewcommand{\arraystretch}{1.3}
-\begin{adjustbox}{center}
-\begin{tabularx}{\textwidth}{|>{\centering\arraybackslash}p{1.2cm}|>{\raggedright\arraybackslash}p{4.2cm}|>{\centering\arraybackslash}p{2.2cm}|Y|>{\centering\arraybackslash}p{2.6cm}|}
-\hline
-\textbf{STT} & \textbf{Họ và tên} & \textbf{MSSV} & \textbf{Nhiệm vụ phân công} & \textbf{Tỷ lệ đóng góp (\%)} \\ \hline
-% 1 & Họ và tên & MSSV & Nhiệm vụ & 100 \\ \hline
-\end{tabularx}
-\end{adjustbox}
-
-\vfill
-\pagebreak
-
-% ========== Mục lục ==========
-\tableofcontents
-\pagebreak
-
-% ============ Nội dung bài báo cáo =============
-
-\section{Tổng quan ứng dụng}
-
-\subsection{Mục tiêu ứng dụng}
-\todo{Mô tả mục tiêu tổng quát của nền tảng chia sẻ ghi chú bảo mật trong mô hình client-server (mạng nội bộ hoặc trên cùng một máy), đảm bảo tính bí mật, tính toàn vẹn dữ liệu và kiểm soát truy cập theo thời gian.}
-
-\subsection{Hướng dẫn biên dịch và chạy chương trình}
-\todo{Trình bày yêu cầu môi trường, các bước biên dịch từ mã nguồn nộp kèm trong thư mục \code{project_02_source} và cách khởi chạy server/client.}
-
-\subsection{Các chức năng đã triển khai}
-\todo{Tổng hợp các chức năng cốt lõi đã hoàn thành theo yêu cầu đề bài:}
-\begin{itemize}
-    \item \todo{Xác thực người dùng (đăng ký, đăng nhập, quản lý phiên làm việc).}
-    \item \todo{Mã hóa và giải mã ghi chú phía client (tập tin bất kỳ như \code{.txt}, \code{.pdf}, \code{.docx}, ...).}
-    \item \todo{Giao diện điều khiển chương trình (liệt kê ghi chú, hủy chia sẻ, xóa ghi chú).}
-    \item \todo{Chia sẻ ghi chú an toàn với mã hóa đầu-cuối và liên kết URL giới hạn thời gian truy cập.}
-\end{itemize}
-
-\subsection{Tính năng nâng cao (nếu có)}
-\todo{Mô tả các tính năng mở rộng ngoài yêu cầu cơ bản nếu nhóm có triển khai (hoặc ghi rõ nếu không có).}
-
-\section{Thiết kế và kiến trúc}
-
-\subsection{Kiến trúc tổng thể và mục đích thiết kế}
-\todo{Mô tả kiến trúc tổng thể client-server, mục đích thiết kế phân tách trách nhiệm giữa client và server (server không tiếp cận dữ liệu gốc và khóa mã hóa ghi chú). Lưu ý: không chèn các đoạn mã nguồn vào báo cáo.}
-
-\subsection{Các thành phần chính}
-
-\subsubsection{Xác thực người dùng và quản lý phiên}
-\todo{Mô tả cơ chế đăng ký, đăng nhập, lưu trữ mật khẩu bằng hashing kết hợp salting/peppering và cơ chế quản lý phiên bằng token bảo mật (JWT).}
-
-\subsubsection{Mã hóa phía client (Client-side Encryption)}
-\todo{Trình bày thuật toán AES, lựa chọn mode hoạt động đảm bảo cả tính bí mật lẫn tính toàn vẹn dữ liệu, cùng cơ chế sinh và bảo vệ khóa riêng cho từng ghi chú trước khi tải lên server.}
-
-\subsubsection{Mã hóa đầu-cuối (End-to-End Encryption)}
-\todo{Mô tả quy trình trao đổi khóa Diffie-Hellman để tạo khóa phiên duy nhất khi chia sẻ ghi chú giữa các người dùng/thiết bị và cơ chế hủy khóa phiên sau khi sử dụng.}
-
-\subsubsection{Kiểm soát truy cập theo thời gian (Time-sensitive Access Control)}
-\todo{Trình bày cấu trúc URL tạm thời (từ ID ghi chú, khóa mã hóa, thời gian hết hạn và metadata liên quan như số lượt truy cập, yêu cầu xác thực), quy trình xác thực URL trên server, thu hồi và tự động xóa dữ liệu hết hạn.}
-
-\subsection{Công nghệ, công cụ và thư viện sử dụng}
-\todo{Liệt kê ngôn ngữ lập trình (C++, Rust hoặc Go), trình biên dịch/chuỗi công cụ cùng toàn bộ thư viện mật mã và mạng đã sử dụng (kèm tên, phiên bản chính xác và đánh giá mức độ đạt chuẩn, khuyến nghị sử dụng thực tế).}
-
-\begin{table}[H]
-\centering
-\renewcommand{\arraystretch}{1.25}
-\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{3.4cm}|>{\raggedright\arraybackslash}p{3.4cm}|>{\centering\arraybackslash}p{2.2cm}|Y|}
-\hline
-\textbf{Thành phần / Vai trò} & \textbf{Tên công cụ / Thư viện} & \textbf{Phiên bản} & \textbf{Đánh giá chuẩn \& Mục đích sử dụng} \\ \hline
-\textit{[Chưa cập nhật]} & -- & -- & \textit{[Chưa cập nhật]} \\ \hline
-\end{tabularx}
-\caption{Tổng hợp công cụ và thư viện sử dụng}
-\end{table}
-
-\subsection{Sơ đồ thiết kế và luồng hoạt động}
-\todo{Chèn các sơ đồ kiến trúc hệ thống và sơ đồ luồng hoạt động (đăng ký/đăng nhập, tải lên/tải xuống ghi chú mã hóa, chia sẻ E2EE với Diffie-Hellman, tạo và xác thực URL tạm thời). Không thêm đoạn mã nguồn vào báo cáo.}
-
-\section{Chi tiết cài đặt}
-
-\subsection{Các kỹ thuật xử lý nổi bật}
-\todo{Mô tả các quyết định kỹ thuật quan trọng trong quá trình cài đặt (cấu trúc thông điệp, định dạng gói dữ liệu mã hóa, quản lý bộ nhớ khóa, xử lý đồng thời...). Không chèn đoạn mã nguồn vào báo cáo.}
-
-\subsection{Các tối ưu hóa và đánh giá hiệu quả thực tiễn}
-\todo{Giải thích các kỹ thuật tối ưu (trick/optimization) nếu có, nêu lý do áp dụng và số liệu đo đạc thực tiễn (nhanh hơn hoặc giảm dung lượng dữ liệu bao nhiêu phần trăm).}
-
-\section{Thách thức và giải pháp}
-\todo{Trình bày các vấn đề kỹ thuật đã gặp trong quá trình thiết kế, sử dụng/cấu hình thư viện mật mã, đồng bộ giao thức client-server... cùng giải pháp khắc phục tương ứng.}
-
-\section{Kiểm thử}
-
-\subsection{Phương pháp và công cụ kiểm thử}
-\todo{Mô tả phương pháp kiểm thử, công cụ/framework sử dụng và cách tổ chức các tập tin hỗ trợ kiểm thử trong thư mục \code{project_02_test}.}
-
-\subsection{Kịch bản và kết quả kiểm thử}
-\todo{Trình bày chi tiết các kịch bản kiểm thử và kết quả thực tế thu được sau khi chạy kiểm thử:}
-
-\begin{table}[H]
-\centering
-\renewcommand{\arraystretch}{1.25}
-\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{3.6cm}|Y|>{\centering\arraybackslash}p{3.2cm}|}
-\hline
-\textbf{Nhóm kiểm thử} & \textbf{Các kịch bản kiểm thử chính} & \textbf{Trạng thái / Kết quả} \\ \hline
-Xác thực & Kiểm tra đăng ký và đăng nhập, bao gồm các trường hợp lỗi. & -- \\ \hline
-Mã hóa / Giải mã & Xác minh mã hóa/giải mã chính xác và đảm bảo khóa mã hóa được bảo vệ. & -- \\ \hline
-Giới hạn truy cập & Đảm bảo các liên kết hết hạn không thể truy cập. & -- \\ \hline
-Mã hóa đầu-cuối & Kiểm thử chức năng trao đổi khóa và sử dụng khóa phiên. & -- \\ \hline
-\end{tabularx}
-\caption{Tổng hợp các nhóm kịch bản kiểm thử theo yêu cầu}
-\end{table}
-
-\section{Cải tiến tương lai}
-\todo{Đề xuất các hướng cải tiến về bảo mật, hiệu năng, khả năng mở rộng và các tính năng bổ sung cho phiên bản tiếp theo.}
+\input{sections/00_frontmatter}
+\input{sections/01_overview}
+\input{sections/02_architecture}
+\input{sections/03_implementation}
+\input{sections/04_challenges}
+\input{sections/05_testing}
+\input{sections/06_future_work}
 
 \pagebreak
 
-% Khi đã có trích dẫn trong citations.bib và dùng \cite{...}, bỏ comment 3 dòng dưới đây:
-% \nocite{*}
-% \bibliographystyle{plain}
-% \bibliography{citations}
+\bibliographystyle{plain}
+\bibliography{citations}
 \end{document}

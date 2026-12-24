@@ -1,0 +1,70 @@
+% =========== Tiêu đề =============
+\begin{titlepage}
+
+\begin{tikzpicture}[remember picture, overlay]
+  \draw[line width=5pt, draw=blue!60!black]
+    ([xshift=1cm, yshift=-1cm]current page.north west)
+    rectangle
+    ([xshift=-1cm, yshift=1.1cm]current page.south east);
+\end{tikzpicture}
+
+\newcommand{\HRule}{\rule{\linewidth}{0.5mm}}
+\centering
+
+\vspace{-1cm}
+\textsc{\LARGE đại học quốc gia thành phố hồ chí minh}\\[0.3cm]
+\textsc{\Large trường đại học khoa học tự nhiên}\\[0.5cm]
+\textsc{\Large -- khoa công nghệ thông tin --}\\[0.5cm]
+
+\includegraphics[scale=.180]{images/hcmus.png}\\[0.6cm]
+
+\HRule \\[0.4cm]
+{
+\large{\bfseries{\reporttitle}}\\[0.5cm]
+\huge{\bfseries{\reportname}}
+}\\[0.4cm]
+\HRule \\[0.5cm]
+
+\textbf{\Large Môn học: \coursename}\\[1.5cm]
+
+\underline{Giảng viên hướng dẫn:} \teachername\\[0.9cm]
+\studentname\\[1.2cm]
+
+{\large \today}\\
+\vfill
+\end{titlepage}
+\clearpage
+\hypersetup{pageanchor=true}
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+% ======== BẢNG ĐÓNG GÓP CÔNG VIỆC ========
+\newpage
+\pagestyle{fancy}
+\begin{center}
+    \Large\textbf{BẢNG ĐÓNG GÓP CÔNG VIỆC}\\[0.5cm]
+\end{center}
+
+\noindent
+\begingroup
+\footnotesize
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{|>{\centering\arraybackslash}p{0.9cm}|>{\raggedright\arraybackslash}p{3.2cm}|>{\centering\arraybackslash}p{1.9cm}|Y|>{\centering\arraybackslash}p{1.4cm}|}
+\hline
+\textbf{STT} & \textbf{Họ và tên} & \textbf{MSSV} & \textbf{Nhiệm vụ phân công} & \textbf{Tỷ lệ} \\ \hline
+1 & Vũ Hồ Nguyên Thắng & 24120445 & \textbf{Xác thực người dùng:} Cài đặt phân hệ xác thực và quản lý phiên (\code{auth/}): Argon2id + pepper, JWT HS256 kèm thu hồi \code{jti}, khóa tạm chống brute-force, \code{UserStore}, \code{test_auth.cpp}, \code{test_adapter.cpp} và viết báo cáo phần xác thực. & 25\% \\ \hline
+2 & Đào Thanh Phong & 24120006 & \textbf{Mã hóa/Giải ghi chú:} Cài đặt mã hóa AES-256-GCM phía client (\code{crypto_utils}, \code{NoteStore}, \code{/api/v1/notes*}) và E2EE X25519 + HKDF-SHA256 (\code{/api/v1/e2ee/*}, \code{shareToUser}, \code{receive}, \code{revokeE2eeShare}), kiểm thử (\code{test_note_encryption.cpp}, \code{test_e2ee.cpp}) và viết báo cáo phần mã hóa \& E2EE. & 25\% \\ \hline
+3 & Phan Thế Minh Trí & 24120506 & \textbf{Giao diện điều khiển chương trình:} Thiết kế giao diện dòng lệnh CLI (\code{cli.h}, \code{cli.cpp}), định nghĩa giao diện trừu tượng \code{NoteService}, dịch vụ mô phỏng cục bộ (\code{mock_service.h}, \code{mock_service.cpp}) và viết báo cáo phần tổng quan \& giao diện. & 25\% \\ \hline
+4 & Nguyễn Anh Đức & 24120289 & \textbf{Giới hạn thời gian truy cập:} Xây dựng kiến trúc Client--Server HTTP (\code{http_server}, \code{api_client}, \code{routes}, \code{ServerDb}), kiểm soát truy cập theo thời gian Zero-Knowledge (\code{ShareService}, URL \texttt{\#k=}), kiểm thử (\code{test_server_http.cpp}, \code{test_access_control.cpp}) và viết báo cáo phần kiểm soát truy cập \& kiến trúc. & 25\% \\ \hline
+\end{tabularx}
+\endgroup
+
+\vfill
+\pagebreak
+
+% ========== Mục lục ==========
+\tableofcontents
+\pagebreak
+
+% ============ Nội dung bài báo cáo =============
+

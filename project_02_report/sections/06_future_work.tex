@@ -1,0 +1,10 @@
+\section{Cải tiến tương lai}
+Dù đã đáp ứng đầy đủ các mục tiêu bảo mật cốt lõi của Lab 02, phiên bản tiếp theo của SecNote có thể được mở rộng theo các hướng sau:
+\begin{itemize}
+    \item \textbf{Bảo mật lớp truyền tải bằng TLS/HTTPS:} Bổ sung chứng chỉ TLS (hoặc mTLS trong mạng nội bộ) để chống nghe lén metadata (JWT, tên đăng nhập, danh sách ID ghi chú) và tấn công trung gian (MITM) khi triển khai giữa nhiều máy trong LAN.
+    \item \textbf{Xác thực khóa công khai X25519 (Key Verification / TOFU):} Hiện tại máy khách tin tưởng khóa công khai do máy chủ cung cấp. Có thể bổ sung hiển thị mã vân tay khóa (\textit{Safety Number} / \textit{fingerprint}) hoặc cơ chế \textit{Trust On First Use} để phát hiện ngay nếu máy chủ bị chiếm quyền và cố tình đánh tráo khóa công khai.
+    \item \textbf{Giao diện Web tĩnh gọn nhẹ:} Xây dựng thêm trang Web HTML/JS mỏng được phục vụ trực tiếp từ \code{secnote_server} (sử dụng \code{libsodium.js} dạng WASM để khớp chính xác tham số Argon2id và X25519 với bản C++ CLI), giúp người nhận mở thẳng URL \texttt{\#k=} ngay trên trình duyệt.
+    \item \textbf{Hỗ trợ tập tin rất lớn (Streaming AEAD) và xoay vòng phiên:} Thay thế việc nạp toàn bộ tập tin vào RAM khi mã hóa bằng \code{crypto_secretstream_xchacha20poly1305} theo từng khối nhỏ; bổ sung cặp \textit{access token} ngắn hạn + \textit{refresh token} và cơ chế dọn dẹp tập tin bản mã mồ côi trên đĩa.
+    \item \textbf{Tách biệt khóa định danh E2EE khỏi mật khẩu khi đổi mật khẩu:} Hỗ trợ chức năng đổi mật khẩu bằng cách chỉ bọc lại \code{master_key} bằng khóa dẫn xuất từ mật khẩu mới thay vì phải mã hóa lại toàn bộ ghi chú và sinh lại khóa định danh X25519.
+\end{itemize}
+
